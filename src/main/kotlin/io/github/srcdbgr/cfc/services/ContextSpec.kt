@@ -1,0 +1,17 @@
+package io.github.srcdbgr.cfc.services
+
+import com.intellij.openapi.vfs.VirtualFile
+import io.github.srcdbgr.cfc.context.ContextFilters
+import java.nio.file.Path
+
+/** Where the user wants a document taken from, as the IDE knows it. */
+sealed interface ContextSource {
+    /** Files and directories that are selected in the IDE. */
+    data class Selection(val files: List<VirtualFile>) : ContextSource
+
+    /** A directory, all of it. */
+    data class Directory(val directory: Path) : ContextSource
+}
+
+/** What the user asks for: a source and the filters. Resolved to a request when the run starts. */
+data class ContextSpec(val source: ContextSource, val filters: ContextFilters)
