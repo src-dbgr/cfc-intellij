@@ -48,7 +48,6 @@ rm -f "$P/context.txt"
 # A selection: a binary file, a file that is not there, one beyond --max-file-size, and one that is embedded.
 save concat-skipped.json 1 bash -c 'printf "logo.png\0missing.txt\0big.txt\0src/main.rs\0" | "$0" concat "$1" --json --files-from - --null --max-file-size 1K --timestamp 2026-01-01T00:00:00Z' "$CFC" "$P"
 save plan.json 1 "$CFC" plan "$P" --json
-save tokens.json 1 "$CFC" tokens "$P/docs/guide.md" --json
 
 save error-usage.json 1 "$CFC" concat "$P" --json --no-such-option
 save error-invalid-pattern.json 1 "$CFC" concat "$P" --json --ignore '['

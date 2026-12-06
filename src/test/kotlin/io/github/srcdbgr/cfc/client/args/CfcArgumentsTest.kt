@@ -1,6 +1,7 @@
 package io.github.srcdbgr.cfc.client.args
 
 import io.github.srcdbgr.cfc.client.model.CfcCommand
+import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcOptions
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
@@ -20,6 +21,8 @@ class CfcArgumentsTest {
     // As the platform writes the paths: the separators differ on Windows.
     private val rootArgument = root.toString()
 
+    private fun options(filters: CfcFilters) = CfcOptions(root, filters = filters)
+
     @Test
     fun `a plan with the defaults is the command, the format and the root`() {
         val invocation = CfcArguments.of(CfcCommand.Plan(defaults))
@@ -29,9 +32,8 @@ class CfcArgumentsTest {
     }
 
     @Test
-    fun `every option of the model maps to its argument`() {
-        val options = CfcOptions(
-            root = root,
+    fun `every filter maps to its argument`() {
+        val filters = CfcFilters(
             format = CfcFormat.MARKDOWN,
             extensions = listOf("rs", ".toml"),
             includePatterns = listOf("src/", "*.md"),
@@ -61,13 +63,13 @@ class CfcArgumentsTest {
                 "--no-header",
                 "--", rootArgument,
             ),
-            CfcArguments.of(CfcCommand.Plan(options)).arguments,
+            CfcArguments.of(CfcCommand.Plan(options(filters))).arguments,
         )
     }
 
     @Test
     fun `plan and concat share the options of the document`() {
-        val options = defaults.copy(format = CfcFormat.XML, extensions = listOf("kt"), includeTree = false)
+        val options = options(CfcFilters(format = CfcFormat.XML, extensions = listOf("kt"), includeTree = false))
         val shared = listOf("--format=xml", "--ext=kt", "--no-tree", "--", rootArgument)
 
         assertEquals(listOf("plan", "--json") + shared, CfcArguments.of(CfcCommand.Plan(options)).arguments)
@@ -98,7 +100,7 @@ class CfcArgumentsTest {
     }
 
     @Test
-    fun `selected files go to standard input, NUL-terminated, and never into the arguments`() {
+    fun `the selection goes to standard input, NUL-terminated, and never into the arguments`() {
         val files = listOf("src/main.rs", "docs/with space.md", "odd\nname.txt", "ümlaut.txt")
         val invocation = CfcArguments.of(CfcCommand.Plan(defaults.copy(files = files)))
 
@@ -107,7 +109,7 @@ class CfcArgumentsTest {
     }
 
     @Test
-    fun `an empty selection is a list that names no file, not the absence of a list`() {
+    fun `an empty selection is a list that names nothing, not the absence of a list`() {
         val invocation = CfcArguments.of(CfcCommand.Plan(defaults.copy(files = emptyList())))
 
         assertTrue("--files-from=-" in invocation.arguments)
@@ -123,9 +125,26 @@ class CfcArgumentsTest {
     }
 
     @Test
+    fun `a tree of the selection is asked for by its option`() {
+        val arguments = CfcArguments.of(CfcCommand.Plan(defaults.copy(files = listOf("a"), treeOfSelection = true))).arguments
+
+        assertEquals(listOf("plan", "--json", "--format=plain", "--tree-selection", "--files-from=-", "--null", "--", rootArgument), arguments)
+    }
+
+    @Test
+    fun `no tree is no tree of the selection either`() {
+        val arguments = CfcArguments.of(
+            CfcCommand.Plan(CfcOptions(root, files = listOf("a"), filters = CfcFilters(includeTree = false), treeOfSelection = true)),
+        ).arguments
+
+        assertTrue("--no-tree" in arguments)
+        assertFalse("--tree-selection" in arguments)
+    }
+
+    @Test
     fun `a value that begins with a dash stays the value of its option`() {
         val arguments = CfcArguments.of(
-            CfcCommand.Plan(defaults.copy(ignorePatterns = listOf("-x"), contentContains = "--help", nameContains = "-n")),
+            CfcCommand.Plan(options(CfcFilters(ignorePatterns = listOf("-x"), contentContains = "--help", nameContains = "-n"))),
         ).arguments
 
         assertTrue(arguments.containsAll(listOf("--ignore=-x", "--grep=--help", "--name=-n")))
@@ -140,8 +159,7 @@ class CfcArgumentsTest {
     }
 
     @Test
-    fun `tokens and version`() {
-        assertEquals(listOf("tokens", "--json", "--", output.toString()), CfcArguments.of(CfcCommand.Tokens(output)).arguments)
+    fun `version`() {
         assertEquals(listOf("version", "--json"), CfcArguments.of(CfcCommand.Version).arguments)
     }
 }
