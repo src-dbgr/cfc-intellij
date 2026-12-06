@@ -28,6 +28,9 @@ private fun JsonElement.asLongField(name: String): Long =
             asBigDecimal.longValueExact()
         } catch (_: ArithmeticException) {
             mistyped(name, "a whole number")
+        } catch (_: NumberFormatException) {
+            // What a lenient reader lets through as a number without it being one: NaN, Infinity.
+            mistyped(name, "a whole number")
         }
     } else {
         mistyped(name, "a number")

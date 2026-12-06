@@ -1,4 +1,4 @@
-package io.github.srcdbgr.cfc.client
+package io.github.srcdbgr.cfc.client.exec
 
 import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
@@ -6,7 +6,9 @@ import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcOptions
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
+import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
+import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
 import io.github.srcdbgr.cfc.testing.Fixtures
@@ -26,7 +28,7 @@ class CfcExecutorTest {
     private val concat = CfcCommand.Concat(options, ConcatDestination.Measure)
 
     private fun <R : Any> execute(runner: FakeProcessRunner, command: CfcCommand<R>, onProgress: ((ProgressEvent) -> Unit)? = null): R =
-        runBlocking { CfcExecutor(runner).execute(executable, command, onProgress) }
+        runBlocking { CfcExecutor(runner).execute(executable, command, onProgress = onProgress) }
 
     @Test
     fun `a result is returned typed`() {
@@ -86,7 +88,7 @@ class CfcExecutorTest {
     }
 
     @Test
-    fun `version and tokens report no progress, so none is asked for`() {
+    fun `version reports no progress, so none is asked for`() {
         val runner = FakeProcessRunner.answering(0, Fixtures.text("version.json"))
 
         execute(runner, CfcCommand.Version) { }
@@ -116,5 +118,56 @@ class CfcExecutorTest {
         val runner = FakeProcessRunner.answering(0, """{"schema_version":2,"command":"version"}""")
 
         assertThrows(CfcSchemaException::class.java) { execute(runner, CfcCommand.Version) }
+    }
+
+    @Test
+    fun `the result holds the files the caller keeps`() {
+        val runner = FakeProcessRunner.answering(0, Fixtures.text("plan.json"))
+
+        val plan = runBlocking { CfcExecutor(runner).execute(executable, CfcCommand.Plan(options), FileFilter { !it.inDocument }) }
+
+        assertEquals(listOf("logo.png"), plan.files.map { it.relativePath })
+        assertEquals(5, plan.selectedCount)
+    }
+
+    @Test
+    fun `a document in memory is never asked for beyond the ceiling, whatever the caller allows`() {
+        fun maxOutput(asked: Long?): String? {
+            val runner = FakeProcessRunner.answering(0, Fixtures.text("concat-document.json"))
+            execute(runner, CfcCommand.Concat(options, ConcatDestination.InResult, maxOutputBytes = asked))
+            return runner.calls.single().invocation.arguments.singleOrNull { it.startsWith("--max-output=") }
+        }
+
+        assertEquals("--max-output=${CfcExecutor.MAX_DOCUMENT_BYTES}", maxOutput(null))
+        assertEquals("--max-output=${CfcExecutor.MAX_DOCUMENT_BYTES}", maxOutput(Long.MAX_VALUE))
+        assertEquals("--max-output=4096", maxOutput(4096))
+    }
+
+    @Test
+    fun `a document that goes to a file or nowhere has no ceiling`() {
+        listOf(ConcatDestination.Measure, ConcatDestination.ToFile(Path.of("/work/out.txt"))).forEach { destination ->
+            val runner = FakeProcessRunner.answering(0, Fixtures.text("concat-file.json"))
+            execute(runner, CfcCommand.Concat(options, destination))
+            assertFalse(runner.calls.single().invocation.arguments.any { it.startsWith("--max-output") })
+        }
+    }
+
+    @Test
+    fun `the answer of version is read up to a few kilobytes and no further`() {
+        val runner = FakeProcessRunner.answering(0, "{\"schema_version\":1,\"junk\":\"" + "j".repeat(1_000_000) + "\"}")
+
+        val failure = assertThrows(CfcOutputLimitException::class.java) { execute(runner, CfcCommand.Version) }
+
+        assertEquals(CfcExecutor.MAX_VERSION_OUTPUT, failure.limit)
+    }
+
+    @Test
+    fun `a document that is larger than what the run allowed is not read`() {
+        val lying = Fixtures.text("concat-document.json").replace("\"document\":\"", "\"document\":\"" + "x".repeat(1_000_000))
+        val runner = FakeProcessRunner.answering(0, lying)
+
+        assertThrows(CfcOutputLimitException::class.java) {
+            execute(runner, CfcCommand.Concat(options, ConcatDestination.InResult, maxOutputBytes = 1024))
+        }
     }
 }

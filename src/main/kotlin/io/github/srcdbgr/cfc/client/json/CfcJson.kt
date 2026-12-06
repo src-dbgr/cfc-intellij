@@ -1,23 +1,30 @@
 package io.github.srcdbgr.cfc.client.json
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcError
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.TokenCount
-import io.github.srcdbgr.cfc.client.model.TokensResult
 import io.github.srcdbgr.cfc.client.model.VersionInfo
+import java.io.IOException
+import java.io.Reader
+import java.io.StringReader
 
 /** What cfc wrote to standard output with `--json`: a result, or the error object. */
 sealed interface CfcOutput<out R> {
@@ -27,33 +34,72 @@ sealed interface CfcOutput<out R> {
 }
 
 /**
+ * How many characters of an output are read before the reader gives up; `null` is no limit.
+ *
+ * @param total of the whole output
+ * @param document of the field `document`, the one value of an output whose size the files of a
+ *   project do not bound: it is read in one piece
+ */
+data class OutputLimits(val total: Long? = null, val document: Long? = null) {
+    companion object {
+        val NONE = OutputLimits()
+    }
+}
+
+/**
  * Reads the JSON of cfc (`docs/cli.md`, schema version [SCHEMA_VERSION]) into the typed model.
  *
- * It reads the JSON as a tree (Gson, which every IDE ships) and takes from it the fields the
- * schema describes: fields that were added since are passed over, enumeration values that were
- * added become "something else" ([SkipReason.OTHER], [CfcErrorKind.UNKNOWN], an event that is
- * skipped), as the stability rules of the schema ask of a reader.
+ * The object is read as a stream and never held as a text or as a tree: the list of files of a
+ * large project is megabytes of JSON. A file is read, offered to the [FileFilter] and forgotten
+ * unless that keeps it. A field the schema does not describe is passed over unread, which is how
+ * fields that were added are tolerated; enumeration values that were added become "something
+ * else" ([SkipReason.OTHER], [CfcErrorKind.UNKNOWN], an event that is skipped), as the stability
+ * rules of the schema ask of a reader.
  */
 object CfcJson {
     const val SCHEMA_VERSION: Int = 1
 
-    /** Parses the one object of standard output: the result of [command], or the failure. */
-    fun <R : Any> parseOutput(command: CfcCommand<R>, stdout: String): CfcOutput<R> {
-        val root = parseObject(stdout)
-        val schemaVersion = root.int("schema_version")
-        if (schemaVersion != SCHEMA_VERSION) throw CfcSchemaException(schemaVersion, SCHEMA_VERSION)
+    /**
+     * Reads the one object of standard output: the result of [command], or the failure.
+     *
+     * @param limits how much of it is read before giving up
+     * @throws CfcProtocolException if what is read is not what the schema promises
+     * @throws CfcSchemaException if it is of another schema version
+     * @throws io.github.srcdbgr.cfc.client.model.CfcOutputLimitException beyond [limit]
+     */
+    fun <R : Any> readOutput(
+        command: CfcCommand<R>,
+        reader: Reader,
+        keep: FileFilter,
+        limits: OutputLimits = OutputLimits.NONE,
+    ): CfcOutput<R> {
+        val limited = LimitedReader(reader, limits.total)
+        val wantsDocument = (command as? CfcCommand.Concat)?.destination == ConcatDestination.InResult
+        val fields = try {
+            readTopLevel(JsonReader(limited), limited, if (wantsDocument) limits.document ?: Long.MAX_VALUE else null, keep)
+        } catch (e: IOException) {
+            throw CfcProtocolException("The cfc output is not JSON (${e.message})", e)
+        } catch (e: JsonParseException) {
+            throw CfcProtocolException("The cfc output is not JSON (${e.message})", e)
+        } catch (e: IllegalStateException) {
+            // The reader met another kind of value than the one that was asked for.
+            throw CfcProtocolException("The cfc output is not the JSON of cfc (${e.message})", e)
+        }
 
-        root.objOrNull("error")?.let { return CfcOutput.Failure(error(it)) }
+        fields.scalars.objOrNull("error")?.let { return CfcOutput.Failure(error(it)) }
 
         @Suppress("UNCHECKED_CAST") // each branch returns the result type its command declares
         val result = when (command) {
-            is CfcCommand.Concat -> concat(root)
-            is CfcCommand.Plan -> plan(root)
-            is CfcCommand.Tokens -> tokens(root)
-            CfcCommand.Version -> version(root)
+            is CfcCommand.Concat -> concat(fields)
+            is CfcCommand.Plan -> plan(fields)
+            CfcCommand.Version -> version(fields.scalars)
         } as R
         return CfcOutput.Success(result)
     }
+
+    /** [readOutput] of a text that is already in memory. */
+    fun <R : Any> parseOutput(command: CfcCommand<R>, stdout: String, keep: FileFilter = FileFilter { true }): CfcOutput<R> =
+        readOutput(command, StringReader(stdout), keep)
 
     /**
      * Parses a line of `--progress`. `null` for an event this plugin does not know, and for a line
@@ -62,7 +108,7 @@ object CfcJson {
     fun parseProgressLine(line: String): ProgressEvent? {
         if (line.isBlank()) return null
         return try {
-            val event = parseObject(line)
+            val event = JsonParser.parseString(line).takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
             when (event.string("event")) {
                 "scan" -> ProgressEvent.Scan(event.long("entries"), event.stringOrNull("path"))
                 "file" -> ProgressEvent.File(
@@ -79,51 +125,92 @@ object CfcJson {
             }
         } catch (_: CfcProtocolException) {
             null
+        } catch (_: JsonParseException) {
+            null
         }
     }
 
-    private fun parseObject(text: String): JsonObject {
-        val element = try {
-            JsonParser.parseString(text)
-        } catch (e: JsonParseException) {
-            throw CfcProtocolException("The cfc output is not JSON", e)
+    /** The top level of an output: its small fields as a tree, its files as the filter kept them. */
+    private class TopLevel(val scalars: JsonObject, val files: List<FileEntry>?)
+
+    /** The fields that are read; every other is skipped without being held. */
+    private val SMALL_FIELDS = setOf(
+        "schema_version", "command", "error",
+        "root", "format", "output", "bytes", "tokens", "counts", "warnings",
+        "estimated_bytes", "total_bytes",
+        "version", "commands", "formats", "token_encodings", "features",
+    )
+
+    /** @param documentLimit how many characters the document may take in the JSON; `null` if it is not wanted and passed over */
+    private fun readTopLevel(json: JsonReader, input: LimitedReader, documentLimit: Long?, keep: FileFilter): TopLevel {
+        val scalars = JsonObject()
+        var files: MutableList<FileEntry>? = null
+        json.beginObject()
+        while (json.hasNext()) {
+            val name = json.nextName()
+            when {
+                name == "files" && json.peek() == JsonToken.BEGIN_ARRAY -> {
+                    val kept = files ?: mutableListOf<FileEntry>().also { files = it }
+                    json.beginArray()
+                    while (json.hasNext()) {
+                        val entry = JsonParser.parseReader(json)
+                        if (!entry.isJsonObject) throw CfcProtocolException("The field 'files' of the cfc output is not an array of objects")
+                        fileEntry(entry.asJsonObject).let { if (keep.keep(it)) kept += it }
+                    }
+                    json.endArray()
+                }
+                name == "document" && documentLimit != null ->
+                    scalars.add(name, input.within(documentLimit) { JsonParser.parseReader(json) })
+                name in SMALL_FIELDS -> {
+                    scalars.add(name, JsonParser.parseReader(json))
+                    // Another schema may have other types anywhere: say what is wrong, not what it tripped over.
+                    if (name == "schema_version") checkSchemaVersion(scalars)
+                }
+                else -> json.skipValue()
+            }
         }
-        if (!element.isJsonObject) throw CfcProtocolException("The cfc output is not a JSON object")
-        return element.asJsonObject
+        json.endObject()
+        checkSchemaVersion(scalars)
+        return TopLevel(scalars, files)
     }
 
-    private fun concat(root: JsonObject): ConcatResult {
-        val counts = root.obj("counts")
-        return ConcatResult(
-            root = root.string("root"),
-            format = root.string("format"),
-            output = root.stringOrNull("output"),
-            bytes = root.long("bytes"),
-            tokens = root.objOrNull("tokens")?.let(::tokenCount),
+    private fun checkSchemaVersion(fields: JsonObject) {
+        val schemaVersion = fields.int("schema_version")
+        if (schemaVersion != SCHEMA_VERSION) throw CfcSchemaException(schemaVersion, SCHEMA_VERSION)
+    }
+
+    private fun files(fields: TopLevel): List<FileEntry> =
+        fields.files ?: throw CfcProtocolException("The cfc output lacks the field 'files'")
+
+    private fun concat(fields: TopLevel): ConcatResult = with(fields.scalars) {
+        val counts = obj("counts")
+        ConcatResult(
+            root = string("root"),
+            format = string("format"),
+            output = stringOrNull("output"),
+            bytes = long("bytes"),
+            tokens = objOrNull("tokens")?.let(::tokenCount),
             embeddedCount = counts.int("embedded"),
             skippedCount = counts.int("skipped"),
-            files = root.objects("files").map(::fileEntry),
+            files = files(fields),
             // `warnings` was added within schema version 1: a cfc from before has none.
-            warnings = if (root.present("warnings") != null) root.objects("warnings").map(::warning) else emptyList(),
-            document = root.stringOrNull("document"),
+            warnings = if (present("warnings") != null) objects("warnings").map(::warning) else emptyList(),
+            document = stringOrNull("document"),
         )
     }
 
-    private fun plan(root: JsonObject): PlanResult {
-        val counts = root.obj("counts")
-        return PlanResult(
-            root = root.string("root"),
-            format = root.string("format"),
-            estimatedBytes = root.long("estimated_bytes"),
-            totalBytes = root.long("total_bytes"),
+    private fun plan(fields: TopLevel): PlanResult = with(fields.scalars) {
+        val counts = obj("counts")
+        PlanResult(
+            root = string("root"),
+            format = string("format"),
+            estimatedBytes = long("estimated_bytes"),
+            totalBytes = long("total_bytes"),
             selectedCount = counts.int("selected"),
             leftOutCount = counts.int("left_out"),
-            files = root.objects("files").map(::fileEntry),
+            files = files(fields),
         )
     }
-
-    private fun tokens(root: JsonObject): TokensResult =
-        TokensResult(input = root.stringOrNull("input"), bytes = root.long("bytes"), tokens = tokenCount(root.obj("tokens")))
 
     private fun version(root: JsonObject): VersionInfo = VersionInfo(
         schemaVersion = root.int("schema_version"),

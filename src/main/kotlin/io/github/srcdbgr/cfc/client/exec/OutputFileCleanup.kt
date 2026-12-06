@@ -1,4 +1,4 @@
-package io.github.srcdbgr.cfc.client
+package io.github.srcdbgr.cfc.client.exec
 
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import java.io.IOException

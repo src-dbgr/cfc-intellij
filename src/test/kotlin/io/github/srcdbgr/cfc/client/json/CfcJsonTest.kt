@@ -4,17 +4,18 @@ import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcError
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcOptions
+import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.TokenCount
-import io.github.srcdbgr.cfc.client.model.TokensResult
 import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.testing.Fixtures
 import org.junit.Assert.assertEquals
@@ -22,6 +23,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.StringReader
 import java.nio.file.Path
 
 /** Parses what a real cfc 0.6.0 wrote (the fixtures) and what a later cfc may write within schema version 1. */
@@ -29,7 +31,6 @@ class CfcJsonTest {
     private val options = CfcOptions(Path.of("/work/project"))
     private val concat = CfcCommand.Concat(options, ConcatDestination.Measure)
     private val plan = CfcCommand.Plan(options)
-    private val tokens = CfcCommand.Tokens(Path.of("/work/project/docs/guide.md"))
 
     private fun <R : Any> result(command: CfcCommand<R>, fixture: String): R =
         (CfcJson.parseOutput(command, Fixtures.text(fixture)) as CfcOutput.Success<R>).result
@@ -51,14 +52,6 @@ class CfcJsonTest {
                 features = setOf("files_from", "progress", "include_document"),
             ),
             result(CfcCommand.Version, "version.json"),
-        )
-    }
-
-    @Test
-    fun `tokens`() {
-        assertEquals(
-            TokensResult(input = "/work/project/docs/guide.md", bytes = 8, tokens = TokenCount("cl100k_base", 3)),
-            result(tokens, "tokens.json"),
         )
     }
 
@@ -110,7 +103,7 @@ class CfcJsonTest {
 
     @Test
     fun `concat with the document in the result`() {
-        val result: ConcatResult = result(concat, "concat-document.json")
+        val result: ConcatResult = result(CfcCommand.Concat(options, ConcatDestination.InResult), "concat-document.json")
 
         assertEquals("markdown", result.format)
         assertNull(result.output)
@@ -293,24 +286,113 @@ class CfcJsonTest {
 
     @Test
     fun `a missing field is a protocol failure that names the field`() {
-        val withoutBytes = Fixtures.text("tokens.json").replace("\"bytes\":8,", "")
+        val withoutBytes = Fixtures.text("plan.json").replace(Regex("\"total_bytes\":\\d+,"), "")
 
-        val failure = assertThrows(CfcProtocolException::class.java) { CfcJson.parseOutput(tokens, withoutBytes) }
+        val failure = assertThrows(CfcProtocolException::class.java) { CfcJson.parseOutput(plan, withoutBytes) }
 
-        assertTrue(failure.message, failure.message!!.contains("'bytes'"))
+        assertTrue(failure.message, failure.message!!.contains("'total_bytes'"))
     }
 
     @Test
     fun `a field of another type is a protocol failure`() {
-        val mistyped = Fixtures.text("tokens.json").replace("\"bytes\":8", "\"bytes\":\"eight\"")
-
-        assertThrows(CfcProtocolException::class.java) { CfcJson.parseOutput(tokens, mistyped) }
+        val text = Fixtures.text("plan.json")
+        listOf(
+            text.replace(Regex("\"total_bytes\":\\d+"), "\"total_bytes\":\"many\""),
+            text.replace(Regex("\"total_bytes\":\\d+"), "\"total_bytes\":1.5"),
+            text.replace(Regex("\"total_bytes\":\\d+"), "\"total_bytes\":NaN"),
+            text.replace("\"files\":[", "\"files\":[7,"),
+            text.replace("\"in_document\":true", "\"in_document\":\"yes\""),
+        ).forEach { mistyped ->
+            assertThrows(mistyped.take(120), CfcProtocolException::class.java) { CfcJson.parseOutput(plan, mistyped) }
+        }
     }
 
     @Test
     fun `what is not a JSON object is a protocol failure`() {
-        listOf("", "cfc 0.5.0", "[1,2]", "{\"schema_version\":1", "null").forEach { text ->
+        listOf("", "cfc 0.5.0", "[1,2]", "{\"schema_version\":1", "null", "y\ny\ny\n").forEach { text ->
             assertThrows(text, CfcProtocolException::class.java) { CfcJson.parseOutput(CfcCommand.Version, text) }
         }
+    }
+
+    // --- reading it as a stream ------------------------------------------------------------------
+
+    @Test
+    fun `only the files the caller keeps are held, and the counts are those of cfc`() {
+        val output = CfcJson.parseOutput(plan, Fixtures.text("plan.json")) { it.relativePath!!.startsWith("src/") }
+
+        val result = (output as CfcOutput.Success).result
+        assertEquals(listOf("src/main.rs", "src/sub/a.txt"), result.files.map { it.relativePath })
+        assertEquals(5, result.selectedCount)
+        assertEquals(1, result.leftOutCount)
+    }
+
+    @Test
+    fun `a filter that counts keeps the first files only`() {
+        val result = (CfcJson.parseOutput(plan, Fixtures.text("plan.json"), FileFilter.first(2)) as CfcOutput.Success).result
+
+        assertEquals(listOf(".gitignore", "big.txt"), result.files.map { it.relativePath })
+    }
+
+    @Test
+    fun `a document that was not asked for is not read, whatever cfc sends`() {
+        val result = (CfcJson.parseOutput(concat, Fixtures.text("concat-document.json")) as CfcOutput.Success).result
+
+        assertNull(result.document)
+        assertTrue(result.bytes > 0)
+    }
+
+    @Test
+    fun `the fields may come in any order`() {
+        val json = """
+            {"files":[{"skipped":null,"in_document":true,"size":4,"display_path":"p/a","relative_path":"a","path":"/p/a"}],
+             "counts":{"left_out":0,"selected":1},"total_bytes":4,"estimated_bytes":10,"format":"plain","root":"/p",
+             "command":"plan","schema_version":1}
+        """.trimIndent()
+
+        assertEquals("a", (CfcJson.parseOutput(plan, json) as CfcOutput.Success).result.files.single().relativePath)
+    }
+
+    @Test
+    fun `a field that was added is passed over without being held, however large it is`() {
+        val large = "x".repeat(200_000)
+        val json = Fixtures.text("version.json").replace("\"command\":", "\"added\":{\"deep\":[\"$large\"]},\"command\":")
+
+        // Passed over, so the limit of the whole output still counts it: nothing is hidden from it.
+        assertThrows(CfcOutputLimitException::class.java) {
+            CfcJson.readOutput(CfcCommand.Version, StringReader(json), { true }, OutputLimits(total = 100_000))
+        }
+        assertEquals("0.6.0", (CfcJson.readOutput(CfcCommand.Version, StringReader(json), { true }) as CfcOutput.Success).result.version)
+    }
+
+    @Test
+    fun `an output beyond its limit is given up on, not read to its end`() {
+        val endless = generateSequence { "y\n" }.take(1_000_000).joinToString("")
+        val limits = OutputLimits(total = 64 * 1024)
+
+        // What is no JSON is refused at its first character ...
+        assertThrows(CfcProtocolException::class.java) { CfcJson.readOutput(CfcCommand.Version, StringReader(endless), { true }, limits) }
+        // ... and what looks like it for a while, at the limit.
+        val failure = assertThrows(CfcOutputLimitException::class.java) {
+            CfcJson.readOutput(CfcCommand.Version, StringReader("{\"schema_version\":1,\"junk\":\"" + "j".repeat(1_000_000)), { true }, limits)
+        }
+        assertEquals(64L * 1024, failure.limit)
+    }
+
+    @Test
+    fun `a document has a limit of its own, which the list of files does not count against`() {
+        val document = "line of a document\\n".repeat(500)
+        val files = (1..400).joinToString(",") { """{"path":"/p/f$it","relative_path":"f$it","display_path":"p/f$it","size":1,"in_document":true,"skipped":null}""" }
+        val text = """{"schema_version":1,"command":"concat","root":"/p","format":"plain","output":null,"bytes":1,"tokens":null,""" +
+            """"counts":{"embedded":400,"skipped":0},"document":"$document","files":[$files],"warnings":[]}"""
+        val inResult = CfcCommand.Concat(options, ConcatDestination.InResult)
+
+        assertThrows(CfcOutputLimitException::class.java) {
+            CfcJson.readOutput(inResult, StringReader(text), { true }, OutputLimits(document = document.length / 2L))
+        }
+        // The whole output is far longer than the limit of the document; the document alone is within it.
+        assertTrue(text.length > 3 * document.length)
+        val read = CfcJson.readOutput(inResult, StringReader(text), { true }, OutputLimits(document = document.length + 4096L))
+        assertEquals(500, (read as CfcOutput.Success).result.document!!.lines().count { it.isNotEmpty() })
+        assertEquals(400, read.result.files.size)
     }
 }
