@@ -239,8 +239,13 @@ be what was expected.
   what it started, which may hold its pipes open); the wait after the kill is five seconds, then
   there is a warning in the log and no further waiting. A process that has written its whole
   answer and does not exit is given the same ten seconds.
-- **Tidying up.** If a process that was made to end exited with anything but 130 or 0, it could not
-  tidy up, and the plugin removes the temporary file `cfc` documents (`.<name>.<pid>.<n>.tmp`
+- **A process has ended when it has exited**, not when its output has. The two differ where it
+  started another that outlives it and holds its pipes open (`cfc` starts none; a script standing
+  in for it may). Once the process has exited, the end of its output is waited for two seconds and
+  no more, and after the run nothing that is still written is listened to.
+- **Tidying up.** If a process whose run was to be ended exited with anything but 130 or 0 (it was
+  killed, or it had died by itself before it could be asked), it could not tidy up, and the plugin
+  removes the temporary file `cfc` documents (`.<name>.<pid>.<n>.tmp`
   beside the output file), which with the process id is known to be the file of that process.
 - **A cancellation that comes as `cfc` finishes** stays a cancellation: a cancelled coroutine cannot
   be handed a result (a value returned to it becomes the `CancellationException` again where it
