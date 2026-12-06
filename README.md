@@ -19,7 +19,8 @@ Select any files and folders, then:
 
 - **Copy as LLM Context** puts the document on the clipboard.
 - **Save LLM Context As…** asks for a file and writes the document there. The file is only ever
-  replaced by a complete document.
+  replaced by a complete document. The dialog opens in your home directory, outside the project: a
+  document that is saved into the project would be embedded by the next run.
 
 Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
 and which files were skipped, and why (binary, too large, unreadable).
@@ -29,13 +30,15 @@ the notification offers **Save to File Instead…**, and a file has no limit.
 
 ### In the tool window "LLM Context"
 
-- **Source:** a directory (the base directory of the project unless another is named), or whatever
-  is selected in the Project view at the moment.
+- **Source:** a directory, or whatever is selected in the Project view at the moment (see
+  [Where a document is taken from](#where-a-document-is-taken-from)).
 - **Filters:** extensions, include and ignore patterns (gitignore syntax), name contains, content
-  contains (with or without case), respect `.gitignore`, the largest file.
+  contains (with or without case), respect `.gitignore`, the largest file. Lists are separated by
+  commas; a comma that belongs to a pattern is written `\,`.
 - **Document:** format (plain text, Markdown, XML), directory tree on or off, header on or off.
 - **Preview** runs `cfc plan` and lists the files: in the document or skipped, with the reason and
-  the size, and the estimated size of the document.
+  the size, and the estimated size of the document. (Of a very large project the table lists the
+  first 20,000 files; the counts are those of all.)
 - **Count Tokens** runs the generation without writing the document and tells its exact size and
   token count.
 - **Copy** and **Save…** as in the context menu, with the filters of the form.
@@ -47,23 +50,63 @@ The form is remembered per project (in the workspace file, so it is not shared w
 - **Path to cfc:** a `cfc` executable of your own; empty means the bundled one. **Test** asks it
   for its version.
 - **Defaults:** the format, the largest clipboard document, whether `.gitignore` is respected,
-  whether the directory tree is included, and patterns that are always ignored (`.git/` by default,
-  as `cfc` scans hidden files).
+  whether the directory tree is included, and patterns that are always ignored.
 
 The context menu actions run with these defaults and without filters: what is selected is what is
 embedded. A project whose tool window was never used starts from them as well.
 
-### Good to know
+## Where a document is taken from
 
-- **The root of a run is the project directory**, also when a folder below it is selected: `cfc`
-  reads ignore files from its root downwards, so only then does the `.gitignore` of the project
-  apply, and the paths in the document begin with the name of the project. The directory tree in
-  the document therefore shows the project, not only the selection; switch it off in the settings
-  or the tool window if it is in the way.
-- **A file that is selected by name is embedded even if an ignore file names it**: you asked for
-  it. Files below a selected folder are embedded as `cfc` sees them (ignore files respected).
-- **Cancelling** a run (the cross of the progress indicator) interrupts `cfc`, which ends cleanly:
-  no partial document, no temporary file.
+`cfc` scans one directory, its root, and reads the ignore files from there downwards. The plugin
+chooses the root so that the ignore files of your repository always apply.
+
+- **The root is the root of the repository** (the nearest directory upwards with a `.git`) that
+  the selection lies in. That holds also when the project you have open is a folder *below* the
+  root of its repository (`repo/backend`), and also when you select a single folder: what
+  `repo/.gitignore` names (`.env`, `target/`, keys) is not embedded. The paths in the document
+  begin with the name of the repository.
+- **Outside of any repository** the root is the directory of the project; for a selection outside
+  of that, the selected folder itself, or the folder of the selected files.
+- **A selection has one root.** A selection across two repositories, or across a repository and a
+  folder outside of it, is refused with a message that names the roots: a root that held all of it
+  would be a directory nobody chose (the home directory, the root of the disk).
+- **Directory mode of the tool window** follows the same rule. The directory may be absolute or
+  relative to the directory of the project; empty means the directory of the project. If the
+  directory lies in a repository, the run is rooted at the repository and restricted to the
+  directory.
+
+What follows from a root that is larger than what you selected:
+
+- **The directory tree** in the document is the tree of the root. For a part of the root that
+  would be the wrong tree (one small file would carry the listing of a whole repository), so a
+  document of a selection has **no tree**; a document of a whole repository or directory has one,
+  if the tree is switched on. A `cfc` that can restrict the tree to the selection (announced for a
+  coming release) gives a selection its own tree; the plugin uses it when the `cfc` in use says it
+  can.
+- **Folders are embedded as `cfc` sees them**: ignore files and "always ignore" respected. A folder
+  that an ignore file names therefore holds nothing for a document.
+- **A file that is selected by name is embedded even if an ignore file or "always ignore" names
+  it**: you asked for it. This is the one difference between selecting a folder and selecting the
+  files in it.
+- **No file, no document.** If nothing of what is selected passes the filters and the ignore
+  files, nothing is copied and nothing is written; the clipboard and an earlier file stay as they
+  are, and a notification says so.
+
+### Always ignore
+
+The patterns of the settings (default: `.git`, as `cfc` scans hidden files and the data of a
+repository is never context) are ignored in every scan, on top of the ignore files and of the
+ignore patterns of the tool window: what they match is not embedded with a folder and not shown in
+the tree. They do not apply to a file that is selected by name (see above).
+
+### Limits
+
+- **One run at a time per project.** While a document is being generated, a second request is
+  refused with a notification; the first can be cancelled at its progress indicator.
+- **Cancelling** a run interrupts `cfc`, which ends cleanly: no partial document, no temporary file.
+- **The clipboard** takes documents up to the configured maximum, and never more than 32 MiB
+  (also if the setting is empty): a document for the clipboard is held in memory. Larger documents
+  go to a file.
 
 ## Install
 
@@ -76,11 +119,11 @@ The plugin is not on the JetBrains Marketplace yet. To install it from a zip:
 
 |                    |                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------- |
-| IDEs               | every IDE based on the IntelliJ Platform (it depends on `com.intellij.modules.platform` only) |
+| IDEs               | every IDE based on the IntelliJ Platform: it depends on `com.intellij.modules.platform` and `com.intellij.modules.lang` (the language-independent part that holds the Project view), on no language and no product |
 | IDE versions       | 2025.1 (build 251) and later; no upper bound                                       |
-| Bundled `cfc`      | 0.6.0, for macOS arm64 and x64, Windows x64, Linux x64 (static, musl)              |
+| Bundled `cfc`      | the release [`gradle/cfc-binaries.properties`](gradle/cfc-binaries.properties) pins, for macOS arm64 and x64, Windows x64 (also used on Windows arm64, through its emulation), Linux x64 (static, musl) |
 | Other platforms    | set the path of a `cfc` you installed (`cargo install`, or a release archive) in the settings; the plugin says so when it finds no bundled binary, e.g. on Linux arm64 |
-| Custom `cfc`       | any `cfc` that writes JSON schema version 1 and has the features `files_from`, `progress`, `include_document` (0.6.0 and later); the plugin asks `cfc version --json` and reports what does not fit |
+| Custom `cfc`       | any `cfc` that writes JSON schema version 1 and has the features `files_from`, `progress`, `include_document`; the plugin asks `cfc version --json` and reports what does not fit |
 
 ## Building
 
@@ -102,10 +145,11 @@ need a `cfc` are skipped there).
 ## How `cfc` is bundled and verified
 
 - **Pinned.** [`gradle/cfc-binaries.properties`](gradle/cfc-binaries.properties) names the `cfc`
-  version and the SHA-256 of each release archive, taken from the `SHA256SUMS` of the
-  [release](https://github.com/src-dbgr/context-file-concat/releases/tag/v0.6.0). It is the single
+  version and, for each platform, the release archive with its SHA-256, taken from the `SHA256SUMS`
+  of the [release](https://github.com/src-dbgr/context-file-concat/releases). It is the single
   source of truth: the build downloads by it, and the plugin learns from a resource generated from
-  it which version it bundles.
+  it which version it bundles and for which platforms. Neither the code nor this document names a
+  version.
 - **Verified at build time.** `downloadCfcArchives` downloads the archives into `build/cfc/archives`
   and compares each with its pinned checksum; an archive that does not match fails the build and
   is discarded. An archive that is already there and matches is not downloaded again.
@@ -128,7 +172,22 @@ need a `cfc` are skipped there).
   features the plugin relies on; otherwise the plugin says what is wrong and points to the settings.
 
 To bundle another `cfc` release, change the version and the checksums in
-`gradle/cfc-binaries.properties`.
+`gradle/cfc-binaries.properties`, and nothing else. (`./gradlew check` then also compares the
+license texts in [`licenses/`](licenses/README.md) with those of the new archives.)
+
+What the plugin asks of `cfc` follows from what the `cfc` in use says it can do
+(`features` of `cfc version --json`), not from its version: a newer `cfc`, bundled or your own, is
+used to its abilities, and an older one through fallbacks.
+
+### Supply chain
+
+- The `cfc` archives are pinned by SHA-256 (above).
+- The Gradle distribution is pinned by SHA-256 (`gradle/wrapper/gradle-wrapper.properties`).
+- The GitHub Actions of the workflow are pinned by commit.
+- The Gradle dependencies are **not** pinned by a `verification-metadata.xml`: the IDE
+  distributions the build compiles and verifies against are different artifacts on every operating
+  system, so metadata written on one system fails the build on the others, and would have to be
+  regenerated on three systems for every change of a version.
 
 ## Documentation
 
