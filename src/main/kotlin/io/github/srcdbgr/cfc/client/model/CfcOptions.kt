@@ -1,7 +1,5 @@
 package io.github.srcdbgr.cfc.client.model
 
-import com.intellij.util.xmlb.annotations.OptionTag
-import com.intellij.util.xmlb.annotations.XCollection
 import java.nio.file.Path
 
 /** The layouts of a document, as `--format` names them. */
@@ -16,30 +14,28 @@ enum class CfcFormat(val cliName: String, val fileExtension: String) {
  * taken from. This is the one definition of these options. The form of the tool window edits one,
  * the project remembers one, and [CfcOptions] carries one to cfc.
  *
- * The properties are fields with the annotations of the IDE's serializer, which tell it that it
- * may persist them although they cannot be reassigned. So the IDE stores the class as it is,
- * without a second class that repeats every property. To cfc the annotations mean nothing.
+ * It is plain data and knows no IDE; how a project remembers one is the business of the settings.
  */
 data class CfcFilters(
-    @JvmField @OptionTag val format: CfcFormat = CfcFormat.PLAIN,
+    val format: CfcFormat = CfcFormat.PLAIN,
     /** Embed only files with one of these extensions (`rs` or `.rs`). */
-    @JvmField @XCollection val extensions: List<String> = emptyList(),
+    val extensions: List<String> = emptyList(),
     /** Embed only files these patterns match (gitignore syntax). */
-    @JvmField @XCollection val includePatterns: List<String> = emptyList(),
+    val includePatterns: List<String> = emptyList(),
     /** Ignore what these patterns match (gitignore syntax): not embedded, not in the tree. */
-    @JvmField @XCollection val ignorePatterns: List<String> = emptyList(),
+    val ignorePatterns: List<String> = emptyList(),
     /** Embed only files whose name contains this text; empty is no filter. */
-    @JvmField @OptionTag val nameContains: String = "",
+    val nameContains: String = "",
     /** Embed only files whose content contains this text; empty is no filter. */
-    @JvmField @OptionTag val contentContains: String = "",
+    val contentContains: String = "",
     /** Whether [nameContains] and [contentContains] tell upper case from lower case. */
-    @JvmField @OptionTag val caseSensitive: Boolean = false,
+    val caseSensitive: Boolean = false,
     /** Whether `.gitignore` and `.ignore` files are respected. */
-    @JvmField @OptionTag val respectIgnoreFiles: Boolean = true,
+    val respectIgnoreFiles: Boolean = true,
     /** Leave out files larger than this many bytes; 0 is the default of cfc. */
-    @JvmField @OptionTag val maxFileSizeBytes: Long = 0,
-    @JvmField @OptionTag val includeTree: Boolean = true,
-    @JvmField @OptionTag val includeHeader: Boolean = true,
+    val maxFileSizeBytes: Long = 0,
+    val includeTree: Boolean = true,
+    val includeHeader: Boolean = true,
 )
 
 /**

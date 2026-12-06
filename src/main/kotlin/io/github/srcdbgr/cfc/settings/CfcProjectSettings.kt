@@ -7,22 +7,20 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.util.xmlb.annotations.OptionTag
+import com.intellij.util.xmlb.XmlSerializerUtil
 import com.intellij.util.xmlb.annotations.Property
 import io.github.srcdbgr.cfc.client.model.CfcFilters
+import io.github.srcdbgr.cfc.client.model.CfcFormat
 
 /** Where the tool window takes a document from. */
 enum class ScopeMode { DIRECTORY, PROJECT_VIEW_SELECTION }
 
-/**
- * What the tool window is set to: where the document is taken from, and the filters. The form
- * edits one, and the project remembers one as it is (hence the fields: see [CfcFilters]).
- */
+/** What the tool window is set to: where the document is taken from, and the filters. */
 data class ToolWindowSettings(
-    @JvmField @OptionTag val scopeMode: ScopeMode = ScopeMode.DIRECTORY,
+    val scopeMode: ScopeMode = ScopeMode.DIRECTORY,
     /** The directory, absolute or relative to the directory of the project; empty means the directory of the project. */
-    @JvmField @OptionTag val directory: String = "",
-    @JvmField @Property(surroundWithTag = false) val filters: CfcFilters = CfcFilters(),
+    val directory: String = "",
+    val filters: CfcFilters = CfcFilters(),
 )
 
 /**
@@ -31,28 +29,93 @@ data class ToolWindowSettings(
  *
  * Until the tool window is used for the first time there is nothing to remember, and the
  * defaults of [CfcSettings] apply.
+ *
+ * The model ([ToolWindowSettings], [CfcFilters]) is immutable and knows no IDE. What the IDE
+ * stores is a state of its own kind, with properties its serializer can assign ([State],
+ * [FiltersState]); this file is the one place that knows both and converts between them.
  */
 @Service(Service.Level.PROJECT)
 @State(name = "CfcProjectSettings", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
 class CfcProjectSettings : PersistentStateComponent<CfcProjectSettings.State> {
-    data class State(
-        /** Whether [toolWindow] was ever written; if not, the application defaults apply. */
-        @JvmField @OptionTag val remembered: Boolean = false,
-        @JvmField @Property(surroundWithTag = false) val toolWindow: ToolWindowSettings = ToolWindowSettings(),
-    )
+    /** [CfcFilters] as the IDE stores them. */
+    class FiltersState {
+        @JvmField var format: CfcFormat = CfcFormat.PLAIN
+        @JvmField var extensions: MutableList<String> = mutableListOf()
+        @JvmField var includePatterns: MutableList<String> = mutableListOf()
+        @JvmField var ignorePatterns: MutableList<String> = mutableListOf()
+        @JvmField var nameContains: String = ""
+        @JvmField var contentContains: String = ""
+        @JvmField var caseSensitive: Boolean = false
+        @JvmField var respectIgnoreFiles: Boolean = true
+        @JvmField var maxFileSizeBytes: Long = 0
+        @JvmField var includeTree: Boolean = true
+        @JvmField var includeHeader: Boolean = true
+
+        fun toFilters(): CfcFilters = CfcFilters(
+            format = format,
+            extensions = extensions.toList(),
+            includePatterns = includePatterns.toList(),
+            ignorePatterns = ignorePatterns.toList(),
+            nameContains = nameContains,
+            contentContains = contentContains,
+            caseSensitive = caseSensitive,
+            respectIgnoreFiles = respectIgnoreFiles,
+            maxFileSizeBytes = maxFileSizeBytes,
+            includeTree = includeTree,
+            includeHeader = includeHeader,
+        )
+
+        companion object {
+            fun of(filters: CfcFilters): FiltersState = FiltersState().apply {
+                format = filters.format
+                extensions = filters.extensions.toMutableList()
+                includePatterns = filters.includePatterns.toMutableList()
+                ignorePatterns = filters.ignorePatterns.toMutableList()
+                nameContains = filters.nameContains
+                contentContains = filters.contentContains
+                caseSensitive = filters.caseSensitive
+                respectIgnoreFiles = filters.respectIgnoreFiles
+                maxFileSizeBytes = filters.maxFileSizeBytes
+                includeTree = filters.includeTree
+                includeHeader = filters.includeHeader
+            }
+        }
+    }
+
+    class State {
+        /** Whether the properties below were ever written; if not, the application defaults apply. */
+        @JvmField var remembered: Boolean = false
+        @JvmField var scopeMode: ScopeMode = ScopeMode.DIRECTORY
+        @JvmField var directory: String = ""
+
+        @Property(surroundWithTag = false)
+        @JvmField
+        var filters: FiltersState = FiltersState()
+    }
 
     private var state = State()
 
     override fun getState(): State = state
 
     override fun loadState(state: State) {
-        this.state = state
+        XmlSerializerUtil.copyBean(state, this.state)
     }
 
     var toolWindow: ToolWindowSettings
-        get() = if (state.remembered) state.toolWindow else ToolWindowSettings(filters = CfcSettings.getInstance().defaultFilters())
+        get() = with(state) {
+            if (remembered) {
+                ToolWindowSettings(scopeMode, directory, filters.toFilters())
+            } else {
+                ToolWindowSettings(filters = CfcSettings.getInstance().defaultFilters())
+            }
+        }
         set(value) {
-            state = State(remembered = true, toolWindow = value)
+            state = State().apply {
+                remembered = true
+                scopeMode = value.scopeMode
+                directory = value.directory
+                filters = FiltersState.of(value.filters)
+            }
         }
 
     companion object {

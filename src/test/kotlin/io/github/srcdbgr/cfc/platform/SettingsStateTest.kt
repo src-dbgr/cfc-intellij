@@ -115,14 +115,22 @@ class SettingsStateTest : BasePlatformTestCase() {
         assertEquals(everythingSet, reloadedProject().toolWindow)
     }
 
-    fun `test the filters are written as they are, with no second class in between`() {
-        projectSettings.toolWindow = everythingSet
+    fun `test the state the IDE stores has every property of the filters, so that none is forgotten`() {
+        // The model is immutable and knows no IDE; the state repeats its properties for the serializer.
+        // A filter that is added to the one and not to the other would silently not be remembered.
+        fun properties(type: Class<*>) = type.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet()
 
-        val xml = com.intellij.openapi.util.JDOMUtil.write(checkNotNull(serialize(projectSettings.state)))
-
-        // One name per property of the filters, each once: what is persisted is the class the form edits.
-        listOf("format", "extensions", "includePatterns", "ignorePatterns", "nameContains", "contentContains", "caseSensitive", "respectIgnoreFiles", "maxFileSizeBytes", "includeTree", "includeHeader")
-            .forEach { property -> assertEquals("$property in\n$xml", 1, Regex("name=\"$property\"").findAll(xml).count()) }
+        assertEquals(properties(CfcFilters::class.java), properties(CfcProjectSettings.FiltersState::class.java))
+        // And each of them makes the round trip (every value of this one differs from its default).
+        val defaults = CfcFilters()
+        assertEquals(
+            emptyList<String>(),
+            CfcFilters::class.java.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                .onEach { it.isAccessible = true }
+                .filter { it.get(everythingSet.filters) == it.get(defaults) }
+                .map { it.name },
+        )
+        assertEquals(everythingSet.filters, CfcProjectSettings.FiltersState.of(everythingSet.filters).toFilters())
     }
 
     fun `test once remembered, the project keeps its filters when the defaults change`() {
