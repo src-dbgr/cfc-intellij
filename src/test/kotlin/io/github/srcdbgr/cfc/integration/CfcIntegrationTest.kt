@@ -104,9 +104,9 @@ class CfcIntegrationTest {
                 executable.also { synchronized(invocations) { invocations += invocation.arguments } },
                 invocation,
                 object : ProcessObserver by observer {
-                    override fun onKilled(pid: Long) {
+                    override fun onLeftUntidy(pid: Long) {
                         synchronized(killed) { killed += pid }
-                        observer.onKilled(pid)
+                        observer.onLeftUntidy(pid)
                     }
                 },
                 readStdout,

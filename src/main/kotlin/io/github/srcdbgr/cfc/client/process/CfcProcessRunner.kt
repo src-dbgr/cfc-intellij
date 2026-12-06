@@ -16,11 +16,12 @@ interface ProcessObserver {
     fun onStderrLine(line: String) {}
 
     /**
-     * The process was made to end before it was done (the caller was cancelled, or its output was
-     * not what was expected) and did not end the way a cancelled cfc does (exit code 130): it was
-     * killed, and so could not tidy up after itself.
+     * The process cannot have tidied up after itself. Its run was to be ended before it was done (the
+     * caller was cancelled, or its output was not what was expected), and it neither ended the way a
+     * cancelled cfc does (exit code 130) nor completed (0): it was killed, or it had died by itself
+     * before it could be asked. Whoever knows what it may have left behind removes it.
      */
-    fun onKilled(pid: Long) {}
+    fun onLeftUntidy(pid: Long) {}
 
     companion object {
         val NONE: ProcessObserver = object : ProcessObserver {}
