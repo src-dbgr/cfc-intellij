@@ -128,7 +128,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
 
     fun `test the filters that are seldom used and the layout are folded, and which are open is remembered`() {
         val changes = mutableListOf<FormSections>()
-        val form = ContextForm(project, testRootDisposable, ToolWindowSettings(directory = somewhere), FormSections(), changes::add)
+        val form = ContextForm(project, testRootDisposable, ToolWindowSettings(directory = somewhere), FormSections(), onSectionsChanged = changes::add)
         fun field(emptyText: String) = UIUtil.findComponentsOfType(form.component, JBTextField::class.java).first { it.emptyText.text == emptyText }
 
         // In view: the extensions. Folded: the patterns and the largest file (and the fields without a hint beside them).
@@ -147,6 +147,27 @@ class UserInterfaceTest : BasePlatformTestCase() {
         assertTrue("the sections survive what the form is set to", settings.moreFiltersExpanded)
         assertFalse(settings.documentExpanded)
         assertEquals(emptyList<FormSections>(), changes)
+    }
+
+    fun `test a folded section says in its title how many of its filters are at work`() {
+        fun titles(form: ContextForm) = UIUtil.findComponentsOfType(form.component, JLabel::class.java).map { it.text }
+            .filter { it.startsWith("More filters") || it.startsWith("Document") }
+
+        // Nothing set: the plain names. Extensions and the ignore files are in view and are not counted.
+        assertEquals(listOf("More filters", "Document"), titles(form(ToolWindowSettings(directory = somewhere, filters = CfcFilters(extensions = listOf("kt"))))))
+
+        // everythingSet: both pattern lists, both texts, case, the largest file; and format, tree, header.
+        val form = form(everythingSet)
+        assertEquals(listOf("More filters (6)", "Document (3)"), titles(form))
+
+        // The count follows what is applied.
+        UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == "Test" }.text = ""
+        form.read()
+        assertEquals(listOf("More filters (5)", "Document (3)"), titles(form))
+
+        // What counts as set is counted against the defaults of the settings, which a project starts from.
+        val withDefaults = ContextForm(project, testRootDisposable, everythingSet, defaults = CfcFilters(format = CfcFormat.MARKDOWN, includeTree = false))
+        assertEquals(listOf("More filters (6)", "Document (1)"), titles(withDefaults))
     }
 
     fun `test the table says little in a cell and the rest in its tooltip`() {

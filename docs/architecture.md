@@ -171,13 +171,17 @@ The pattern `.git` that is always ignored by default belongs to the fallback as 
 
 - **A notification is small.** It shows a title of some thirty characters and a body of two lines;
   what is longer is cut off. `CfcNotifier` therefore says the essence first and names at most two
-  things and a count (`a, b, +3 more`); a file name goes into the body, not the title; what needs
+  things and a count (`a, b, +3 more`), each shortened in its middle if it is long
+  (`~/…/project/target`: where a path begins, and whole names of its end); a file name goes into the body, not the title; what needs
   more room is an action of the notification, or in the README. A test holds the texts of the
   bundle to these lengths.
 - **A tool window is narrow.** What can be done is a toolbar that never scrolls away. The form
   shows what is used every time (the source, the extensions, the ignore files); the other filters
   and the layout of the document are sections that are folded until they are opened, and the
-  project remembers which are open. The layout stays in the tool window and did not move to the
+  project remembers which are open. A folded section says in its title how many of its values are
+  set to something else than the default ("More filters (2)"), so that a filter at work is not out
+  of sight; the sections do not open themselves instead, as a form that rearranges itself is harder
+  to use than one that says what it holds. The layout stays in the tool window and did not move to the
   settings: it is already a choice per project that starts from the defaults of the settings, and
   a second place for it would be a second truth. The form takes the height it needs, up to a share
   of the window, and the table of files takes the rest. A cell of the table says little (a path

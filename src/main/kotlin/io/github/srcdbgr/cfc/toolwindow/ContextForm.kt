@@ -38,12 +38,20 @@ data class FormSections(val moreFilters: Boolean = false, val document: Boolean 
  * What is used every time is in view: the source, the extensions, the ignore files. The other
  * filters and the layout of the document are in two sections that are folded until they are
  * opened; which of them are open is told to [onSectionsChanged], for remembering.
+ *
+ * A folded section must not hide that it is at work: its title counts what in it is set to
+ * something else than [defaults] ("More filters (2)"). The count is of what was applied, so it
+ * says what the last run was made with. (The sections do not open themselves instead: a form that
+ * rearranges itself between two looks is harder to use than one that says what it holds.)
+ *
+ * @param defaults the filters of a form nobody has touched: what a count of a title is counted against
  */
 class ContextForm(
     private val project: Project,
     parentDisposable: Disposable,
     initial: ToolWindowSettings,
     sections: FormSections = FormSections(),
+    private val defaults: CfcFilters = CfcFilters(),
     private val onSectionsChanged: (FormSections) -> Unit = {},
 ) {
     /** What the fields were last applied to. */
@@ -172,7 +180,33 @@ class ContextForm(
             addExpandedListener { open -> sections { copy(document = open) } }
             document = this
         }
-    }.also { it.registerValidators(parentDisposable) }
+    }.also {
+        it.registerValidators(parentDisposable)
+        retitleSections()
+    }
+
+    /** How many of the filters of the section "More filters" are set to something else than the default. */
+    private fun activeFilters(): Int = with(settings.filters) {
+        listOf(
+            includePatterns != defaults.includePatterns,
+            ignorePatterns != defaults.ignorePatterns,
+            nameContains != defaults.nameContains,
+            contentContains != defaults.contentContains,
+            caseSensitive != defaults.caseSensitive,
+            maxFileSizeBytes != defaults.maxFileSizeBytes,
+        ).count { it }
+    }
+
+    /** The same for the section "Document". */
+    private fun changedLayout(): Int = with(settings.filters) {
+        listOf(format != defaults.format, includeTree != defaults.includeTree, includeHeader != defaults.includeHeader).count { it }
+    }
+
+    private fun retitleSections() {
+        fun title(name: String, count: Int) = if (count > 0) CfcBundle.message("toolwindow.section.count", name, count) else name
+        moreFilters.setTitle(title(CfcBundle.message("toolwindow.more.filters"), activeFilters()))
+        document.setTitle(title(CfcBundle.message("toolwindow.document"), changedLayout()))
+    }
 
     /**
      * Makes files that were handed over the source, under the name [description]. Nothing else
@@ -201,6 +235,7 @@ class ContextForm(
             return null
         }
         component.apply()
+        retitleSections()
         return settings
     }
 
