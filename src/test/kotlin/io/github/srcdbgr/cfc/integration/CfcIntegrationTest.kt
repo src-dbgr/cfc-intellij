@@ -35,6 +35,7 @@ import io.github.srcdbgr.cfc.context.ScopeResolution
 import io.github.srcdbgr.cfc.context.SelectedItem
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
+import io.github.srcdbgr.cfc.testing.shown
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -236,7 +237,7 @@ class CfcIntegrationTest {
         assertEquals("markdown", result.format)
         assertEquals(Files.size(output), result.bytes)
         assertEquals(5, result.embeddedCount)
-        assertEquals(listOf("project/logo.png"), result.skippedFiles.map { it.displayPath })
+        assertEquals(listOf(shown("project/logo.png")), result.skippedFiles.map { it.displayPath })
         assertNull(result.document)
         assertNotNull(result.tokens)
         val document = Files.readString(output)
@@ -251,7 +252,7 @@ class CfcIntegrationTest {
 
         val document = checkNotNull(result.document)
         assertEquals(result.bytes, document.toByteArray(Charsets.UTF_8).size.toLong())
-        assertTrue(document.contains("project/src/main.rs"))
+        assertTrue(document, document.contains(shown("project/src/main.rs")))
         assertFalse(document.contains("DIRECTORY TREE"))
         assertNull(result.output)
         assertNull("tokens are counted only when asked for", result.tokens)
@@ -485,14 +486,15 @@ class CfcIntegrationTest {
         // Beside a folder that holds files, the ignored one is a skipped entry of the result ...
         val mixed = generator.render(request(ContextScope.Selection(project.root, emptyList(), listOf("src", "build"))), maxOutputBytes = null)
         assertEquals(2, mixed.embeddedCount)
-        assertEquals(listOf("project/build" to SkipReason.IGNORED), mixed.skippedFiles.map { it.displayPath to it.skipped?.reason })
+        assertEquals(listOf(shown("project/build") to SkipReason.IGNORED), mixed.skippedFiles.map { it.displayPath to it.skipped?.reason })
+        assertEquals("what is compared has / on every system", listOf("build"), mixed.skippedFiles.map { it.relativePath })
 
         // ... and alone it is the reason why there is no document.
         val alone = request(ContextScope.Selection(project.root, emptyList(), listOf("build")))
         val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(alone, maxOutputBytes = null) } }
         val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(alone, output) } }
-        assertEquals(listOf("project/build"), copied.emptyDirectories)
-        assertEquals(listOf("project/build"), saved.emptyDirectories)
+        assertEquals(listOf(shown("project/build")), copied.emptyDirectories)
+        assertEquals(listOf(shown("project/build")), saved.emptyDirectories)
         assertFalse(Files.exists(output))
     }
 
@@ -520,8 +522,8 @@ class CfcIntegrationTest {
         // Without that rule in the ignore file, the document is headed by the project, not by the home directory.
         Files.writeString(ignoreFile, "private.txt\n")
         val document = generator.render(request(scope, CfcFilters(includeHeader = false)), maxOutputBytes = null).document!!
-        assertTrue(document, document.contains("notes/src/main.rs"))
-        assertFalse(document, document.contains("home/dev/notes"))
+        assertTrue(document, document.contains(shown("notes/src/main.rs")))
+        assertFalse(document, document.contains(shown("home/dev/notes")))
         assertFalse(document, document.contains("private.txt"))
     }
 

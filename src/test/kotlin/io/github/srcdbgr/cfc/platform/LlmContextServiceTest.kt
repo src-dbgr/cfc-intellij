@@ -9,6 +9,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
@@ -18,6 +19,7 @@ import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
@@ -32,6 +34,7 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
+import io.github.srcdbgr.cfc.testing.shown
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.awt.datatransfer.DataFlavor
@@ -176,7 +179,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals("No file to embed", notification.title)
         // The essence first, then which folder: two short lines, with every cfc.
         assertEquals(
-            "Everything selected is ignored or filtered out.<br>Ignored: ${Presentation.brief("${sample.root.fileName}/build", 28)}",
+            "Everything selected is ignored or filtered out.<br>Ignored: ${Presentation.brief(shown("${sample.root.fileName}/build"), 28)}",
             notification.content,
         )
         assertTrue(notification.content, notification.content.endsWith("build"))
@@ -366,6 +369,18 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals("as cfc said it", Presentation.warning(warning("ignored_from_above", null)))
     }
 
+    fun `test a shown path is read whichever separator it is written with`() {
+        // cfc on Windows writes project\build, cfc elsewhere project/build: the name of the file is the same.
+        assertEquals("logo.png", Presentation.fileName("project/assets/logo.png"))
+        assertEquals("logo.png", Presentation.fileName("project\\assets\\logo.png"))
+        assertEquals("logo.png", Presentation.fileName("logo.png"))
+        assertEquals("…\\backend\\build", Presentation.brief("market-data-ingestion-connector\\backend\\build", 28))
+
+        val file = FileEntry("/work/p/src/main.rs", "src/main.rs", shown("p/src/main.rs"), 1, inDocument = true, skipped = null)
+        assertEquals(shown("src/main.rs"), Presentation.pathFromRoot(file))
+        assertEquals("what has no relative path is shown as cfc shows it", "p/\ufffd", Presentation.pathFromRoot(file.copy(relativePath = null, displayPath = "p/\ufffd")))
+    }
+
     fun `test a size is said in the units the settings are typed in, everywhere`() {
         fun decimal(value: Double) = java.text.DecimalFormat("#,##0.##").format(value)
 
@@ -499,10 +514,17 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals("market-data-in…ion-connector", Presentation.brief("market-data-ingestion-and-normalisation-connector", 28))
     }
 
-    fun `test a path below the home directory is said from the home directory`() {
+    fun `test a path below the home directory is said the way the system writes it`() {
         val home = System.getProperty("user.home")
 
-        assertEquals("~/dev/repo/.gitignore".replace('/', java.io.File.separatorChar), Presentation.path(Path.of(home, "dev", "repo", ".gitignore").toString()).replace('/', java.io.File.separatorChar))
-        assertEquals("Everything is hidden by ${Presentation.path(Path.of(home, ".gitignore").toString())}.", Presentation.warning(CfcWarning(WarningKind.IGNORED_FROM_ABOVE, "ignored_from_above", "m", Path.of(home, ".gitignore").toString())))
+        val ignoreFile = Path.of(home, "dev", "repo", ".gitignore").toString()
+
+        // On Windows a path is not written from ~ (neither by the system nor by the IDE): it is shown as it is.
+        val expected = if (SystemInfo.isWindows) ignoreFile else "~/dev/repo/.gitignore"
+        assertEquals(expected, Presentation.path(ignoreFile))
+        assertEquals(
+            "Everything is hidden by $expected.",
+            Presentation.warning(CfcWarning(WarningKind.IGNORED_FROM_ABOVE, "ignored_from_above", "m", ignoreFile)),
+        )
     }
 }
