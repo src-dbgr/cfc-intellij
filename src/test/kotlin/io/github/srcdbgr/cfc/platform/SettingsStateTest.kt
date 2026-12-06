@@ -1,0 +1,131 @@
+package io.github.srcdbgr.cfc.platform
+
+import com.intellij.configurationStore.deserialize
+import com.intellij.configurationStore.serialize
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.context.ContextFilters
+import io.github.srcdbgr.cfc.settings.CfcProjectSettings
+import io.github.srcdbgr.cfc.settings.CfcSettings
+import io.github.srcdbgr.cfc.settings.ScopeMode
+import io.github.srcdbgr.cfc.settings.ToolWindowSettings
+
+/** The settings of the application and what the tool window remembers per project: defaults and persistence. */
+class SettingsStateTest : BasePlatformTestCase() {
+    private val settings get() = CfcSettings.getInstance()
+    private val projectSettings get() = CfcProjectSettings.getInstance(project)
+
+    override fun tearDown() {
+        try {
+            settings.loadState(CfcSettings.State())
+            projectSettings.loadState(CfcProjectSettings.State())
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    /** What the IDE does between two sessions: writes the state as XML and reads it into a fresh component. */
+    private fun reloaded(): CfcSettings = CfcSettings().apply {
+        serialize(settings.state)?.let { loadState(it.deserialize(CfcSettings.State::class.java)) }
+    }
+
+    private fun reloadedProject(): CfcProjectSettings = CfcProjectSettings().apply {
+        serialize(projectSettings.state)?.let { loadState(it.deserialize(CfcProjectSettings.State::class.java)) }
+    }
+
+    fun `test the defaults`() {
+        assertEquals("", settings.customBinaryPath)
+        assertEquals(CfcFormat.PLAIN, settings.defaultFormat)
+        assertEquals(8L * 1024 * 1024, settings.maxClipboardBytes)
+        assertTrue(settings.respectGitignore)
+        assertTrue(settings.includeTree)
+        assertEquals(listOf(".git/"), settings.alwaysIgnore)
+        assertEquals(ContextFilters(), settings.defaultFilters())
+    }
+
+    fun `test the settings survive a restart`() {
+        settings.customBinaryPath = "  /opt/cfc/bin/cfc "
+        settings.defaultFormat = CfcFormat.XML
+        settings.maxClipboardBytes = 1024
+        settings.respectGitignore = false
+        settings.includeTree = false
+        settings.alwaysIgnore = listOf(".git/", "node_modules/", "with space/")
+
+        val reloaded = reloaded()
+
+        assertEquals("/opt/cfc/bin/cfc", reloaded.customBinaryPath)
+        assertEquals(CfcFormat.XML, reloaded.defaultFormat)
+        assertEquals(1024L, reloaded.maxClipboardBytes)
+        assertFalse(reloaded.respectGitignore)
+        assertFalse(reloaded.includeTree)
+        assertEquals(listOf(".git/", "node_modules/", "with space/"), reloaded.alwaysIgnore)
+    }
+
+    fun `test no clipboard limit and no pattern survive a restart as that, not as the defaults`() {
+        settings.maxClipboardBytes = null
+        settings.alwaysIgnore = emptyList()
+
+        val reloaded = reloaded()
+
+        assertNull(reloaded.maxClipboardBytes)
+        assertEquals(emptyList<String>(), reloaded.alwaysIgnore)
+    }
+
+    fun `test the defaults of the settings are the filters of a run nobody configured`() {
+        settings.defaultFormat = CfcFormat.MARKDOWN
+        settings.respectGitignore = false
+        settings.includeTree = false
+
+        assertEquals(ContextFilters(format = CfcFormat.MARKDOWN, respectGitignore = false, includeTree = false), settings.defaultFilters())
+    }
+
+    fun `test a project whose tool window was never used starts from the defaults of the settings`() {
+        settings.defaultFormat = CfcFormat.MARKDOWN
+        settings.includeTree = false
+
+        assertEquals(
+            ToolWindowSettings(ScopeMode.DIRECTORY, "", ContextFilters(format = CfcFormat.MARKDOWN, includeTree = false)),
+            projectSettings.toolWindow,
+        )
+    }
+
+    fun `test what the tool window was last set to is remembered for the project`() {
+        val last = ToolWindowSettings(
+            scopeMode = ScopeMode.PROJECT_VIEW_SELECTION,
+            directory = "/work/project/sub",
+            filters = ContextFilters(
+                format = CfcFormat.XML,
+                extensions = listOf("kt", "md"),
+                includePatterns = listOf("src/"),
+                ignorePatterns = listOf("build/", "*.log"),
+                nameContains = "Test",
+                contentContains = "TODO",
+                caseSensitive = true,
+                respectGitignore = false,
+                maxFileSizeBytes = 512 * 1024,
+                includeTree = false,
+                includeHeader = false,
+            ),
+        )
+
+        projectSettings.toolWindow = last
+
+        assertEquals(last, projectSettings.toolWindow)
+        assertEquals(last, reloadedProject().toolWindow)
+    }
+
+    fun `test once remembered, the project keeps its filters when the defaults change`() {
+        projectSettings.toolWindow = ToolWindowSettings(filters = ContextFilters(format = CfcFormat.PLAIN))
+        settings.defaultFormat = CfcFormat.XML
+
+        assertEquals(CfcFormat.PLAIN, reloadedProject().toolWindow.filters.format)
+    }
+
+    fun `test filters that equal the defaults are remembered as chosen`() {
+        // Everything at its default value is written as nothing but the mark that it was chosen.
+        projectSettings.toolWindow = ToolWindowSettings()
+        settings.defaultFormat = CfcFormat.XML
+
+        assertEquals(ToolWindowSettings(), reloadedProject().toolWindow)
+    }
+}
