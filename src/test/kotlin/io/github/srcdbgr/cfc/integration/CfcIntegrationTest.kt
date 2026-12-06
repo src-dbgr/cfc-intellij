@@ -84,6 +84,9 @@ class CfcIntegrationTest {
 
     /** The process ids of runs that were made to end and did not end the way a cancelled cfc does. */
     private val killed = mutableListOf<Long>()
+
+    /** What was run, in order: the arguments of every invocation. */
+    private val invocations = mutableListOf<List<String>>()
     private val runner = PlatformProcessRunner()
     private val executor = CfcExecutor(
         object : CfcProcessRunner {
@@ -93,7 +96,7 @@ class CfcIntegrationTest {
                 observer: ProcessObserver,
                 readStdout: (Reader) -> T,
             ): ProcessResult<T> = runner.run(
-                executable,
+                executable.also { synchronized(invocations) { invocations += invocation.arguments } },
                 invocation,
                 object : ProcessObserver by observer {
                     override fun onKilled(pid: Long) {
@@ -359,11 +362,11 @@ class CfcIntegrationTest {
         }
         assertEquals(5, result.embeddedCount)
 
-        // What cfc 0.6 does with the folder as its root is why the root is the repository: the test of the reason.
-        if (!binary.capabilities.directoriesInFiles) {
-            val fromBelow = concat(CfcOptions(backend, filters = CfcFilters(ignorePatterns = listOf(".git"))), ConcatDestination.InResult)
-            assertTrue("cfc applies the ignore files of the parents by now: see ContextScopes", fromBelow.document!!.contains("SECRET=1"))
-        }
+        // cfc 0.6.0 reads no ignore file above its root, which is why the plugin must not root a run below the
+        // repository; a later cfc reads them, and for it the root of the repository is the root that names
+        // the files as the repository does. Either way the document above is the same.
+        val fromBelow = concat(CfcOptions(backend, filters = CfcFilters(ignorePatterns = listOf(".git"))), ConcatDestination.InResult)
+        assertEquals(!binary.capabilities.directoriesInFiles, fromBelow.document!!.contains("SECRET=1"))
     }
 
     @Test
@@ -421,6 +424,81 @@ class CfcIntegrationTest {
         assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(nothing, output) } }
 
         assertFalse(Files.exists(output))
+    }
+
+    // --- a cfc that takes directories and restricts its tree (the tests of the other branch) -----
+
+    @Test
+    fun `a cfc that takes directories is handed the selection as it is, in one run that does not plan the root`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc with directories_in_files", binary.capabilities.directoriesInFiles)
+        project.write("src/generated.log", "ignored by the .gitignore of the root\n")
+        val generator = ContextGenerator(client)
+        val scope = ContextScope.Selection(project.root, files = listOf("README.md"), directories = listOf("src", "docs"))
+        invocations.clear()
+
+        val result = generator.render(request(scope), maxOutputBytes = null)
+
+        assertEquals(listOf("concat"), invocations.map { it.first() })
+        assertEquals(4, result.embeddedCount)
+        val document = checkNotNull(result.document)
+        assertTrue(document.contains("fn main() {}"))
+        assertTrue(document.contains("# Guide"))
+        assertFalse(document.contains("ignored by the .gitignore of the root"))
+    }
+
+    @Test
+    fun `a selection gets the tree of what is embedded from a cfc that can restrict it`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc with tree_selection", binary.capabilities.treeSelection)
+        project.grow(directories = 20, filesPerDirectory = 200, bytesPerFile = 8)
+        val generator = ContextGenerator(client)
+        val scope = ContextScope.Selection(project.root, files = listOf("README.md"), directories = listOf("src/util"))
+        invocations.clear()
+
+        val result = generator.render(request(scope, CfcFilters(includeTree = true, includeHeader = false)), maxOutputBytes = null)
+
+        assertTrue(invocations.single().toString(), "--tree=selection" in invocations.single())
+        val document = checkNotNull(result.document)
+        assertTrue(document, document.contains("DIRECTORY TREE"))
+        assertTrue(document, document.contains("strings.rs"))
+        assertFalse("the tree lists what is not embedded", document.contains("main.rs") || document.contains("large"))
+        assertTrue("${result.bytes} bytes", result.bytes < 1024)
+
+        // Without a tree the same selection is the same run minus the tree.
+        val bare = generator.render(request(scope, CfcFilters(includeTree = false, includeHeader = false)), maxOutputBytes = null)
+        assertTrue("--no-tree" in invocations.last())
+        assertFalse(bare.document!!.contains("DIRECTORY TREE"))
+    }
+
+    @Test
+    fun `a folder that an ignore file names is reported as ignored by a cfc that takes directories`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc with directories_in_files", binary.capabilities.directoriesInFiles)
+        val generator = ContextGenerator(client)
+        val output = outside.resolve("context.txt")
+
+        // Beside a folder that holds files, the ignored one is a skipped entry of the result ...
+        val mixed = generator.render(request(ContextScope.Selection(project.root, emptyList(), listOf("src", "build"))), maxOutputBytes = null)
+        assertEquals(2, mixed.embeddedCount)
+        assertEquals(listOf("project/build" to SkipReason.IGNORED), mixed.skippedFiles.map { it.displayPath to it.skipped?.reason })
+
+        // ... and alone it is the reason why there is no document.
+        val alone = request(ContextScope.Selection(project.root, emptyList(), listOf("build")))
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(alone, maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(alone, output) } }
+        assertEquals(listOf("project/build"), copied.emptyDirectories)
+        assertEquals(listOf("project/build"), saved.emptyDirectories)
+        assertFalse(Files.exists(output))
+    }
+
+    @Test
+    fun `the data of a repository is not listed by a cfc that knows it, with or without the pattern`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc after 0.6.0", binary.capabilities.directoriesInFiles)
+        project.write(".git/HEAD", "ref: refs/heads/main\n")
+
+        val withoutPattern = plan(CfcOptions(project.root))
+        val withPattern = plan(options)
+
+        assertFalse(withoutPattern.files.any { it.relativePath!!.startsWith(".git/") })
+        assertEquals(withoutPattern.files.map { it.relativePath }, withPattern.files.map { it.relativePath })
     }
 
     @Test
