@@ -9,10 +9,13 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 ### Added
 
 - **Copy as LLM Context** and **Save LLM Context As…** in the context menu of the Project view,
-  for any selection of files and folders.
+  for any selection of files and folders of one repository (or, outside of any, one project).
 - The **LLM Context** tool window: filters, a preview of the files a run would embed, a token
   count, Copy and Save. The filters are remembered per project.
 - Settings under **Tools | cfc**: a custom `cfc` executable, the default format, the largest
   document that is copied to the clipboard, the directory tree, `.gitignore` and patterns that
   are always ignored.
-- `cfc` 0.6.0 is bundled for macOS (arm64, x64), Windows (x64) and Linux (x64).
+- `cfc` is bundled for macOS (arm64, x64), Windows (x64) and Linux (x64): the release that
+  `gradle/cfc-binaries.properties` pins.
+- A run is rooted at the root of the repository the selection lies in, so the `.gitignore` of the
+  repository applies also to a project that is opened at a folder below it.

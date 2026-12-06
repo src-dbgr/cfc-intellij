@@ -6,112 +6,184 @@ form, progress, cancellation, the clipboard, notifications, settings.
 
 ## Layers
 
-Dependencies point downwards only. Everything is below `io.github.srcdbgr.cfc`.
+Everything is below `io.github.srcdbgr.cfc`. Every package has a rank, and a file imports from its
+own package and from packages of a **lower** rank only; packages of one rank do not know each
+other. So there is no cycle between packages. `LayeringTest` reads the imports of every source file
+and fails the build on a violation; the list below is the list of that test.
 
-```text
-actions, toolwindow, settings (page)        UI: what the user clicks
-        │
-services, notification, ui                  what the plugin does for a project, and how it reports it
-        │
-context                                     the use cases, in terms of cfc commands; no IDE
-        │
-client                                      cfc as a typed API; no IDE except the process API
-```
+| Rank | Package            | Responsibility                                                                                    |
+| ---- | ------------------ | ------------------------------------------------------------------------------------------------- |
+| 0    | (root)             | `CfcBundle` (the texts), `CfcIcons`, `CfcPlugin` (identifiers of `plugin.xml`).                    |
+| 1    | `client.model`     | The typed world: `CfcFilters`, `CfcOptions`, `CfcCommand` (what is asked), the results, `FileFilter`, `ProgressEvent`, `CfcError` with its kind, the exceptions, `BinaryProblem`, `CfcCapabilities`. Plain data. |
+| 2    | `client.args`      | `CfcArguments`: a command becomes arguments and standard input. The only place that knows option names. |
+| 2    | `client.json`      | `CfcJson`: standard output (as a stream) and the progress lines become the model. The only place that knows field names. |
+| 3    | `client.process`   | `CfcProcessRunner` (the seam to the operating system) and `PlatformProcessRunner`, its implementation with the process API of the platform. |
+| 4    | `client.exec`      | `CfcExecutor`: one command on one executable (arguments, process, decoding, limits, failures).    |
+| 5    | `client.binary`    | Which executable: `BundleManifest` and `BundledTarget` (what is bundled, as the build says), `BundledBinaryInstaller` (make it runnable), `CfcBinaryResolver` (custom path or bundle), `CfcBinaryVerifier` (`version --json`), `CachingBinaryProvider`, `VerifiedBinary`. |
+| 6    | `client`           | `CfcClient`: the commands as suspending functions on the verified binary, and what it can do.     |
+| 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save). No IDE. |
+| 8    | `settings`         | State only: `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers).    |
+| 9    | `presentation`     | `Presentation`, `FormatNames`: the one mapping from model values to texts.                         |
+| 10   | `notification`     | `CfcNotifier` (what a run did or why it did not) and `UserPrompts`, the interface through which a notification asks for a dialog. |
+| 11   | `services`         | `CfcService` (application; the composition root of the client), `LlmContextService` (project; the use cases) and its parts: `ContextRequestResolver`, `BackgroundProgress`, `ClipboardWriter`, `ProjectDirectory`. |
+| 12   | `ui`               | Dialogs and shared fields: `SaveTargetChooser`, `ProjectViewSelection`, `IdeUserPrompts` (implements `UserPrompts`), the size, list and format fields. |
+| 13   | `settings.ui`      | `CfcConfigurable`, the settings page.                                                              |
+| 13   | `toolwindow`       | The tool window: `ContextForm`, `FileTable`, `LlmContextPanel`.                                    |
+| 13   | `actions`          | The two context menu actions.                                                                      |
 
-| Package            | Responsibility                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `client.model`     | The typed world: `CfcOptions` and `CfcCommand` (what is asked), the results, `ProgressEvent`, `CfcError` with its kind, the exceptions, `BinaryProblem`. Plain data. |
-| `client.args`      | `CfcArguments`: a command becomes arguments and standard input. The only place that knows option names. |
-| `client.json`      | `CfcJson`: standard output and the progress lines become the model. The only place that knows field names. |
-| `client.process`   | `CfcProcessRunner` (the seam to the operating system) and `PlatformProcessRunner`, its implementation with the process API of the platform. |
-| `client.binary`    | Which executable: `BundledTarget` (platform to target), `BundledBinaryInstaller` (make it runnable), `CfcBinaryResolver` (custom path or bundle), `CfcBinaryVerifier` (`version --json`), `CachingBinaryProvider`. |
-| `client`           | `CfcExecutor` (one command on one executable: arguments, process, decoding, failures) and `CfcClient` (the commands as suspending functions on the verified binary). |
-| `context`          | `ContextFilters` and `ContextScope` (what the user chose), `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save). |
-| `settings`         | `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers), `CfcConfigurable` (the settings page). |
-| `services`         | `CfcService` (application; the composition root of the client) and `LlmContextService` (project; runs the use cases as background tasks). |
-| `notification`     | `CfcNotifier` (what a run did or why it failed) and `Presentation` (the one mapping from model values to texts). |
-| `actions`, `toolwindow`, `ui` | The two context menu actions, the tool window (form, table), and small UI helpers (save dialog, Project view selection). |
+Two places invert a dependency instead of pointing upwards:
+
+- A notification offers "Configure…" and "Save to File Instead…", which need dialogs. `CfcNotifier`
+  knows `UserPrompts`, an interface of its own package; the implementation with the dialogs of the
+  IDE (`ui.IdeUserPrompts`) is a project service that `plugin.xml` binds to the interface.
+- `CfcClient` does not resolve its executable: it is given a `CfcBinaryProvider`.
 
 ## Single sources of truth
 
-- **One options model.** An action and the tool window both describe a run as a `ContextSpec`
-  (source and `ContextFilters`); `ContextGenerator` is the one place where that becomes
-  `CfcOptions`, and `CfcArguments` the one place where those become arguments. `plan` and `concat`
-  are built from the same options, so a preview is the preview of exactly the run that follows.
-- **One bundle description.** `gradle/cfc-binaries.properties` pins the version and the checksums.
-  The build downloads by it and generates `cfc-bundle.properties` from it, which the plugin reads.
-  The targets appear a second time, as the enum `BundledTarget`; a test compares the two.
+- **One definition of the filters.** `CfcFilters` is the only class that lists the filters and
+  layout options. The form of the tool window edits one, the project persists one as it is (the
+  class carries the annotations of the IDE's serializer, so there is no second class for
+  storage), and `CfcOptions` carries one to `CfcArguments`, the only place where an option gets
+  its name. `plan` and `concat` are built from the same options, so a preview is the preview of
+  exactly the run that follows.
+- **One description of the bundle.** `gradle/cfc-binaries.properties` pins the version and, per
+  target, the operating system, the processor and the checksum of the archive. The build downloads
+  by it and generates `cfc-bundle.properties` from it; the plugin reads that and has no list of
+  targets and no version of its own. Raising the bundled version changes that one file.
+- **One place that knows what a `cfc` can do.** `CfcCapabilities` reads the `features` of
+  `cfc version --json`. `ContextGenerator` asks it and falls back (below); nothing else looks at a
+  version or a feature.
 - **One wording.** Skip reasons, error kinds and binary problems are values in the client and are
   worded in `Presentation` only.
+- **One project directory.** `ProjectDirectory` is the only notion of it.
 
 ## Decisions
 
-### The selection goes through standard input
+### The root of a run
 
-Selected files are never arguments: they are written NUL-terminated to standard input
+`cfc` reads ignore files from its root downwards. `ContextScopes` therefore roots a run at the
+**root of the repository** the selection lies in: the nearest directory upwards that holds a
+`.git` entry (a directory in a clone, a file in a work tree or a submodule). That is the
+repository as git sees it, independent of which version control plugins the IDE has, and it is
+exactly where the ignore files of a project begin. A project opened at `repo/backend` is thus
+scanned from `repo`, restricted to `backend`, and `repo/.gitignore` applies. Outside of any
+repository the root is the project directory, then the selected directory, then the directory of
+the selected files. The disk is read for this off the UI thread.
+
+A selection whose parts have different roots is refused (`ScopeResolution.SeveralRoots`): the
+plugin never makes a common ancestor (the home directory) the root. Running once per root and
+joining the documents was not done: one document has one tree, one header and one token count.
+
+The directory mode of the tool window goes through the same rule (`ContextScopes.ofDirectory`).
+
+### Selections, and what a `cfc` can do
+
+The selection is never arguments: it is written NUL-terminated to standard input
 (`--files-from=- --null`), so a selection of any size and with any file name fits. Options with a
-value are written `--name=value`, and the root follows `--`, so no value or path is ever taken
-for an option.
+value are written `--name=value`, and the root follows `--`.
 
-`cfc` takes a selection as a list of files. A selected **folder** is resolved to its files by `cfc`
-itself: a `plan` of the root with the same filters lists what would be embedded (ignore files
-respected), and the plugin keeps what lies below the folder. The plugin decides nothing about a
-file except whether its path is below a selected folder. (`--include` patterns were not used for
-this: `--include` and `--file` intersect, so files and folders could not be mixed in one run, and
-many folders would again be a long command line.)
+Two abilities decide how a selection is run; both are announced for a coming `cfc` release, and
+`ContextGenerator` uses each when the verified binary names it in its `features`:
 
-The **root** is the project directory whenever the selection lies in it, because `cfc` reads
-ignore files from the root downwards: run from a subfolder, the `.gitignore` of the project would
-not apply.
+| Ability (`features`)     | With it                                               | Without it (the fallback)                          |
+| ------------------------ | ----------------------------------------------------- | -------------------------------------------------- |
+| `directories_in_files`   | Selected folders are named in the list like files.    | A `plan` of the root with the same filters lists what would be embedded (ignore files respected); the plugin keeps the files with a block in the document that lie below a selected folder, and names those. It decides nothing about a file but that. |
+| `tree_selection`         | `--tree-selection`: the tree shows the selection.     | A selection gets `--no-tree`: the tree of `cfc` is the tree of its root, and one small file would carry the listing of a repository. |
+
+The feature names and the option name are the announced ones and are kept in two places
+(`CfcCapabilities`, `CfcArguments`) to be confirmed when that release is bundled.
+
+A document without the content of any file is not produced (`NothingToEmbedException`): a copy
+checks the result before it touches the clipboard, a save asks `cfc plan` first unless it already
+knows, so an earlier file is not replaced by an empty document.
+
+### Bounded memory
+
+- **Standard output is a stream.** `PlatformProcessRunner` does not collect it: the handler's
+  reader thread puts what it reads into a bounded pipe (`ChunkPipe`), and `CfcJson` reads the JSON
+  from it with Gson's `JsonReader` while the process writes. If the reader falls behind, the
+  process waits. A file entry is read, offered to the caller's `FileFilter` and dropped unless
+  kept: expanding a folder keeps paths below that folder, a preview keeps the first 20,000
+  entries, a copy or save keeps the skipped ones. Fields the schema does not describe are skipped
+  unread.
+- **Limits.** The answer of `version` is read up to 64 KiB, which also bounds what a configured
+  path that is no `cfc` can make the plugin read (the process is then ended). A document for the
+  clipboard is never asked for beyond 32 MiB (`--max-output`), whatever the setting, and its field
+  is read with a limit derived from that. A line of standard error is cut at 64 KiB.
+- **The clipboard.** The document is wrapped off the UI thread; the one call that hands it to the
+  IDE's clipboard runs on the UI thread, where its listeners expect it. In a headless IDE that call
+  took under 3 ms for 32 MiB; converting 32 MiB for the system clipboard (which the toolkit does
+  inside that call) took about 60 ms on the development machine. It was not measured against a
+  real system clipboard.
 
 ### Threading: coroutines
 
 The platform's current guidance for 2024.1 and later is coroutines; `Task.Backgroundable` and
 `ProgressIndicator` are the older API. So:
 
-- `LlmContextService` is a project service with an injected `CoroutineScope`; every operation is a
-  coroutine wrapped in `withBackgroundProgress(project, title, cancellable = true)`. The `--progress`
-  events of `cfc` (which arrive on the thread that reads its output, faster than anybody can read)
-  go through a conflated channel to one coroutine that shows the latest: the scan as a step without
-  a known end, then "file _n_ of _m_" as the fraction.
-- Nothing blocks the UI thread: the process runs on `Dispatchers.IO`, the answer is parsed on
-  `Dispatchers.Default` (the executor never works on its caller's thread), the virtual file system
-  is read in `readAction { }`, the clipboard and the form are touched on `Dispatchers.EDT`. The
-  actions update on a background thread (`ActionUpdateThread.BGT`).
-- **Cancellation** is coroutine cancellation (the cross of the progress indicator cancels the
-  task's job). `PlatformProcessRunner` catches it, interrupts the process through
-  `KillableProcessHandler` (SIGINT on Unix, Ctrl-C on Windows; `cfc` answers both by ending cleanly
-  with exit code 130), and **waits for the process** before the cancellation travels on, so when
-  the task is gone the temporary file is gone too. A process that does not end within ten seconds
-  is killed; if a cancelled process ended in any other way than with 130, the temporary file `cfc`
-  documents (`.<name>.<pid>.<n>.tmp`) is removed by the plugin.
+- `LlmContextService` is a project service with an injected `CoroutineScope`. Every operation is a
+  coroutine that `BackgroundProgress` wraps in `withBackgroundProgress(project, title, cancellable
+  = true)`. The `--progress` events of `cfc` (which arrive on the thread that reads its output,
+  faster than anybody can read) go through a conflated channel to one coroutine that shows the
+  latest: the scan as a step without a known end, then "file _n_ of _m_" as the fraction.
+- Nothing blocks the UI thread: the process and the search for the repository run on
+  `Dispatchers.IO`, the answer is parsed on a background thread, the virtual file system is read in
+  `readAction { }`, the clipboard and the form are touched on `Dispatchers.EDT`. The actions update
+  on a background thread (`ActionUpdateThread.BGT`).
+- **One run at a time per project.** The service takes the turn on the caller's thread before it
+  launches anything; a request while a run is under way is refused with a notification.
 
-### JSON: Gson, as a tree
+### Cancellation
+
+Cancellation is coroutine cancellation (the cross of the progress indicator cancels the task's
+job). `PlatformProcessRunner` catches it, closes the standard input of the process (a selection
+that is still being written stops), asks the process to end through `KillableProcessHandler`, and
+**waits for the process** before the cancellation travels on.
+
+- **On Unix** the handler sends SIGINT, which `cfc` answers by ending cleanly with exit code 130:
+  no partial output, no temporary file.
+- **On Windows** the handler tries to deliver Ctrl-C, which `cfc` answers the same way. Whether it
+  can depends on the process having a console the platform can attach to; if it cannot, the
+  platform ends the process outright. This path could not be exercised on the development machine;
+  the tests on Windows accept either outcome and assert the result.
+- **In every case**: a process that has not ended after ten seconds is killed, and the wait after
+  the kill is bounded (five seconds, then a warning in the log and no further waiting). If a
+  process that was made to end exited with anything but 130 or 0, it could not tidy up, and the
+  plugin removes the temporary file `cfc` documents (`.<name>.<pid>.<n>.tmp` beside the output
+  file), which with the process id is known to be the file of that process.
+
+So on every system a cancelled save leaves the earlier file untouched and no temporary file; only
+the way there differs.
+
+### JSON: Gson, as a stream
 
 `cfc` promises that within a schema version fields and enumeration values are only added. The
-reader therefore takes the fields it knows out of a JSON tree and never looks at the rest; unknown
-enumeration values become "something else" (`SkipReason.OTHER`, `CfcErrorKind.UNKNOWN`, a progress
-event that is skipped). A field the schema promises that is missing or of another type is a
-`CfcProtocolException` that names the field.
+reader takes the fields it knows and skips the rest; unknown enumeration values become "something
+else" (`SkipReason.OTHER`, `CfcErrorKind.UNKNOWN`, a progress event that is skipped). A field the
+schema promises that is missing or of another type is a `CfcProtocolException` that names it.
 
 Gson was chosen over kotlinx.serialization because every IDE ships it as part of the platform, and
 because it needs no compiler plugin: code generated by the serialization plugin of the Kotlin
 version the plugin is built with would have to match the serialization runtime of every IDE from
-2025.1 on, which the IDE dictates. The tree API of Gson has been stable for a decade. Data classes
-are not filled by reflection (which would ignore Kotlin's nullability); the mapping is explicit.
+2025.1 on, which the IDE dictates. Gson's streaming and tree API have been stable for a decade.
+Data classes are not filled by reflection (which would ignore Kotlin's nullability); the mapping
+is explicit.
 
 ### The bundled binary
 
 A plugin is installed as a directory, so the binaries lie beside `lib/` as files
 (`bin/<target>/cfc`) and can be run where they are; nothing has to be unpacked from a jar. The
 plugin finds that directory from the jar its own classes were loaded from (the API of the plugin
-manager that would name it is internal in recent IDEs). The zip
-keeps the executable bit, but the plugin does not rely on it: `BundledBinaryInstaller` sets it if
-it is missing, and if it cannot (a read-only plugin directory) copies the binary once to
+manager that would name it is internal in recent IDEs). The zip keeps the executable bit, but the
+plugin does not rely on it: `BundledBinaryInstaller` sets it if it is missing, and if it cannot (a
+read-only plugin directory) copies the binary once to
 `<IDE system directory>/cfc-intellij/<cfc version>/<target>/`, a location that is stable for a
-version. `CfcBinaryVerifier` then asks `cfc version --json` and requires schema version 1 and the
-features the client uses. The answer is cached until the path in the settings or the file changes;
-a failure is not cached.
+version; copies of other versions are removed. `CfcBinaryVerifier` then asks `cfc version --json`
+and requires schema version 1 and the features every invocation relies on. The answer is cached
+until the path in the settings or the file changes; a failure is not cached.
+
+Which target a platform gets is decided over the bundle manifest: the exact operating system and
+processor, and for Windows on arm64 the x64 binary, which its emulation runs.
 
 Every way this can go wrong is a `BinaryProblem` value (unsupported platform, bundle missing,
 custom path not found, incompatible schema, …), worded in one place and shown with a link to the
@@ -124,7 +196,9 @@ settings.
 - The plugin runs on the Kotlin standard library of the IDE, which is 2.1 in 2025.1. The code is
   therefore compiled with language and API version 2.1, by Kotlin 2.4, the last compiler that still
   supports it. Raising `sinceBuild` to 253 would lift that restriction.
-- The only declared dependency is `com.intellij.modules.platform`.
+- The declared dependencies are `com.intellij.modules.platform` and `com.intellij.modules.lang`
+  (the language-independent part of the platform, which holds the Project view the tool window
+  reads the selection of). Both are in every IDE that is built on the platform.
 - **Stable API only.** `verifyPlugin` fails not only on incompatibilities but on any use of API that
   is internal, experimental, deprecated or scheduled for removal, against 2025.1, 2025.3, 2026.3 and
   PyCharm 2026.3 (an IDE without the Java plugin). This is why progress is reported through
@@ -135,6 +209,6 @@ settings.
 
 | Kind        | What                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------ |
-| Unit        | Arguments from options; JSON and progress parsing of outputs captured from a real `cfc` 0.6.0 (`src/test/fixtures/capture.sh` regenerates them), plus what a later `cfc` may add; binary resolution per OS and architecture; the executor, verifier and cache against a fake process; scopes and use cases. |
-| Integration | The client against the bundled `cfc` on a temporary project: plan, concat, a selection on standard input, too large, usage and other errors, cancellation (no temporary file left, and not by killing). |
-| Platform    | In a light IDE, with the plugin loaded from a sandbox laid out as an installation: the registrations of `plugin.xml`, when the actions are enabled, the settings and their persistence, the form and the settings page, and the service from a selection to the clipboard and the notifications, with the bundled `cfc` found beside the plugin's jar. |
+| Unit        | Arguments from options; JSON and progress parsing of outputs captured from a real `cfc` (`src/test/fixtures/capture.sh` regenerates them), as a stream with filters and limits, plus what a later `cfc` may add; binary resolution per OS and architecture; the executor, verifier and cache against a fake process; roots and scopes; the use cases with and without each ability of `cfc`; the layering; the message bundle. |
+| Integration | The client against the bundled `cfc` on a temporary project: plan, concat, a selection on standard input, a project below the root of its repository, one file without the tree of its root, an ignored folder, too large, usage and other errors, a program that writes without end, cancellation (no temporary file left; on Unix, not by killing). |
+| Platform    | In a light IDE, with the plugin loaded from a sandbox laid out as an installation: the registrations of `plugin.xml`, when the actions are enabled, the settings and their persistence, the form and the settings page, and the service from a selection to the clipboard and the notifications (several roots, nothing to embed, one run at a time), with the bundled `cfc` found beside the plugin's jar. |
