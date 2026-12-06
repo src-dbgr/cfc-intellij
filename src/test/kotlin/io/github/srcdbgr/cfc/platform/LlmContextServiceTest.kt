@@ -175,7 +175,11 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(NotificationType.WARNING, notification.type)
         assertEquals("No file to embed", notification.title)
         // The essence first, then which folder: two short lines, with every cfc.
-        assertEquals("Everything selected is ignored or filtered out.<br>Ignored: ${sample.root.fileName}/build", notification.content)
+        assertEquals(
+            "Everything selected is ignored or filtered out.<br>Ignored: ${Presentation.brief("${sample.root.fileName}/build", 28)}",
+            notification.content,
+        )
+        assertTrue(notification.content, notification.content.endsWith("build"))
     }
 
     fun `test an ignored folder beside a folder with files is named among what was skipped, by a cfc that reports it`() {
@@ -203,8 +207,9 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(BEFORE, clipboard())
         val notification = notifications.single()
         assertEquals("Selection spans several roots", notification.title)
-        assertTrue(notification.content, notification.content.contains(sample.root.toString()))
-        assertTrue(notification.content, notification.content.contains(other.root.toString()))
+        // The two roots, each by where it begins and what it ends with: the temporary directories are long.
+        assertTrue(notification.content, notification.content.contains(sample.root.fileName.toString().takeLast(8)))
+        assertTrue(notification.content, notification.content.contains(other.root.fileName.toString().takeLast(8)))
     }
 
     fun `test a document beyond the clipboard limit is not copied, and saving it instead is offered`() {
@@ -457,10 +462,41 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(
             listOf(
                 "Everything selected is ignored or filtered out.<br>Ignored: p/build, p/target, +2 more",
-                "Select from one repository or project at a time: ${Path.of("/a/one")}, ${Path.of("/a/two")}, +1 more",
+                "Select from one repository or project: ${Path.of("/a/one")}, ${Path.of("/a/two")}, +1 more",
             ),
             notifications.map { it.content },
         )
+    }
+
+    fun `test long paths are shortened in the middle, so that a body with two of them stays two lines`() {
+        val prompts = object : UserPrompts {
+            override fun openSettings() = Unit
+            override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+        val notifier = CfcNotifier(project, prompts)
+        val deep = "/Users/somebody/development/customers/acme/market-data-ingestion-connector"
+
+        notifier.severalRoots(listOf("$deep/backend-services", "$deep/frontend-application", "$deep/docs").map(Path::of))
+        notifier.nothingToEmbed(listOf("market-data-ingestion-connector/backend-services/build/generated-sources", "connector/target"), emptyList())
+        notifier.nothingToEmbed(emptyList(), listOf("$deep/.gitignore"))
+
+        // Some 55 characters make a line of a notification.
+        notifications.forEach { notification ->
+            val lines = notification.content.split("<br>")
+            assertTrue(notification.content, lines.sumOf { (it.length + 54) / 55 } <= 3 && lines.all { it.length <= 110 })
+        }
+        // Where a path begins and what it ends with can still be read.
+        val roots = notifications[0].content
+        assertTrue(roots, roots.contains("…") && roots.contains("backend-services") && roots.contains("frontend-application") && roots.endsWith("+1 more"))
+        assertTrue(notifications[1].content, notifications[1].content.contains("generated-sources") && notifications[1].content.contains("connector/target"))
+        assertTrue(notifications[2].content, notifications[2].content.endsWith(".gitignore"))
+        // A short name is left as it is; a path keeps its beginning and whole names of its end; a long name its two ends.
+        assertEquals("p/build", Presentation.brief("p/build", 28))
+        assertEquals("/…/backend-services", Presentation.brief("$deep/backend-services", 28))
+        assertEquals("~/…/acme/connector/target", Presentation.brief("~/development/customers/acme/connector/target", 28))
+        assertEquals("C:\\…\\project\\target", Presentation.brief("C:\\Users\\somebody\\development\\project\\target", 28))
+        assertEquals("market-data-in…ion-connector", Presentation.brief("market-data-ingestion-and-normalisation-connector", 28))
     }
 
     fun `test a path below the home directory is said from the home directory`() {

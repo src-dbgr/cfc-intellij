@@ -138,13 +138,14 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     }
 
     /**
-     * The first few of [names], and how many more there are: `a, b, +3 more`.
+     * The first few of [names], and how many more there are: `a, b, +3 more`. A long name is
+     * shortened in its middle, so that the line is no longer than a couple of short names make it.
      *
      * @param total how many there are in all, if [names] does not hold every one of them
      */
     @Nls
     private fun listed(names: List<String>, total: Int = names.size): String {
-        val shown = names.take(MAX_LISTED).map(StringUtil::escapeXmlEntities)
+        val shown = names.take(MAX_LISTED).map { StringUtil.escapeXmlEntities(Presentation.brief(it, MAX_NAME_LENGTH)) }
         val more = total - shown.size
         return (shown + listOfNotNull(CfcBundle.message("notification.summary.more", more).takeIf { more > 0 })).joinToString(", ")
     }
@@ -166,5 +167,8 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     private companion object {
         const val SEPARATOR = " · "
         const val MAX_LISTED = 2
+
+        /** As long as a listed name gets: two of them and what is said around them are about two lines. */
+        const val MAX_NAME_LENGTH = 28
     }
 }
