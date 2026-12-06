@@ -112,12 +112,15 @@ class LlmContextService(private val project: Project, private val coroutineScope
         operation: suspend (ContextRequest, ProgressListener) -> T,
     ): T? {
         try {
-            val request = when (val resolution = resolver.resolve(spec)) {
-                is RequestResolution.Resolved -> resolution.request
-                RequestResolution.NothingSelected -> return null.also { notifier.nothingSelected() }
-                is RequestResolution.SeveralRoots -> return null.also { notifier.severalRoots(resolution.roots) }
+            // Everything that may take time is inside the task, where it shows and can be cancelled: also
+            // resolving, which asks the executable what it is the first time (a custom one may be slow to say).
+            return progress.run(title) { listener ->
+                when (val resolution = resolver.resolve(spec)) {
+                    is RequestResolution.Resolved -> operation(resolution.request, listener)
+                    RequestResolution.NothingSelected -> null.also { notifier.nothingSelected() }
+                    is RequestResolution.SeveralRoots -> null.also { notifier.severalRoots(resolution.roots) }
+                }
             }
-            return progress.run(title) { listener -> operation(request, listener) }
         } catch (e: NothingToEmbedException) {
             notifier.nothingToEmbed(e.emptyDirectories, e.ignoreFilesAbove)
         } catch (e: CfcFailedException) {

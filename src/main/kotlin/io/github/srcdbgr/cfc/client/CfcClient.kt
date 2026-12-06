@@ -19,7 +19,7 @@ import io.github.srcdbgr.cfc.client.model.ProgressEvent
  * coroutine cancels the run cleanly (see [io.github.srcdbgr.cfc.client.process.CfcProcessRunner]).
  */
 class CfcClient(private val binaries: CfcBinaryProvider, private val executor: CfcExecutor) {
-    /** What the cfc in use can do: what a caller may ask of it. */
+    /** What the cfc in use can do: what a caller may ask of it. Asked of the executable once; see [CfcBinaryProvider]. */
     suspend fun capabilities(): CfcCapabilities = binaries.binary().capabilities
 
     /** @param keep which of the listed files the result holds */

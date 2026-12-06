@@ -26,6 +26,12 @@ data class ContextRequest(
     val filters: CfcFilters,
     /** Patterns that are ignored on top of [CfcFilters.ignorePatterns] (the "always ignore" of the settings). */
     val alwaysIgnore: List<String> = emptyList(),
+    /**
+     * What the cfc that is going to run this can do. It was asked when the root was chosen, and the
+     * request is made for it; the default is a cfc that can do no more than the plugin requires,
+     * which is right for every cfc.
+     */
+    val capabilities: CfcCapabilities = CfcCapabilities(CfcCapabilities.REQUIRED),
 )
 
 typealias ProgressListener = (ProgressEvent) -> Unit
@@ -54,8 +60,8 @@ class NothingToEmbedException(
  * ask for. It is the one place where a [ContextRequest] becomes [CfcOptions], so a preview, a
  * token count, a copy and a save of the same request are runs over the same files.
  *
- * It is also the one place that looks at what the cfc in use can do ([CfcCapabilities]) and
- * falls back where it cannot.
+ * It is also the place that decides, by what the cfc of a request can do ([CfcCapabilities]), how a
+ * selection is run, and falls back where cfc cannot.
  *
  * It knows no IDE: it is given a [CfcClient] and returns results or throws the client's failures.
  */
@@ -132,7 +138,7 @@ class ContextGenerator(private val client: CfcClient) {
         val filters = request.filters.copy(ignorePatterns = (request.alwaysIgnore + request.filters.ignorePatterns).distinct())
         return when (val scope = request.scope) {
             is ContextScope.Directory -> Resolved(CfcOptions(scope.root, files = null, filters), selectsFiles = null)
-            is ContextScope.Selection -> resolveSelection(scope, filters, client.capabilities(), onProgress)
+            is ContextScope.Selection -> resolveSelection(scope, filters, request.capabilities, onProgress)
         }
     }
 

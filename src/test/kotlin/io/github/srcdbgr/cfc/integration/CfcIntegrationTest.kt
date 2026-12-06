@@ -346,7 +346,8 @@ class CfcIntegrationTest {
         return repository to backend.root
     }
 
-    private fun request(scope: ContextScope, filters: CfcFilters = CfcFilters()) = ContextRequest(scope, filters, alwaysIgnore = listOf(".git"))
+    private fun request(scope: ContextScope, filters: CfcFilters = CfcFilters()) =
+        ContextRequest(scope, filters, alwaysIgnore = listOf(".git"), capabilities = binary.capabilities)
 
     @Test
     fun `a project below the root of its repository does not leak what the repository ignores`() = runBlocking<Unit> {
