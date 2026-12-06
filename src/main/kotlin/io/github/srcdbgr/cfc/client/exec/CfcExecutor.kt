@@ -46,8 +46,8 @@ class CfcExecutor(private val runner: CfcProcessRunner) {
                 if (onProgress != null) CfcJson.parseProgressLine(line)?.let(onProgress)
             }
 
-            override fun onKilled(pid: Long) {
-                (bounded as? CfcCommand.Concat)?.let { OutputFileCleanup.afterKill(it.destination, pid) }
+            override fun onLeftUntidy(pid: Long) {
+                (bounded as? CfcCommand.Concat)?.let { OutputFileCleanup.removeLeftovers(it.destination, pid) }
             }
         }
         val limits = outputLimits(bounded)

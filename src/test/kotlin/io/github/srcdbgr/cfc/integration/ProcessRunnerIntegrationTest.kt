@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -22,6 +23,8 @@ import java.io.Reader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.deleteIfExists
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -38,13 +41,22 @@ class ProcessRunnerIntegrationTest {
 
         /** How a process is seen to have ended that SIGTERM ended: 128 and the number of the signal. */
         const val SIGTERM_EXIT = 143
+
+        /** And one that was killed. */
+        const val SIGKILL_EXIT = 137
     }
 
     private val shell = Path.of("/bin/sh")
-    private val killed = CopyOnWriteArrayList<Long>()
+    /** The processes the observer was told could not tidy up: killed, or dead before they could be asked to end. */
+    private val untidy = CopyOnWriteArrayList<Long>()
+    private val stderrLines = CopyOnWriteArrayList<String>()
     private val observer = object : ProcessObserver {
-        override fun onKilled(pid: Long) {
-            killed += pid
+        override fun onStderrLine(line: String) {
+            stderrLines += line
+        }
+
+        override fun onLeftUntidy(pid: Long) {
+            untidy += pid
         }
     }
 
@@ -83,8 +95,8 @@ class ProcessRunnerIntegrationTest {
 
         assertTrue(run.isCancelled)
         // sleep does not exit with 130 on SIGTERM as cfc does: it could not have tidied up, and the observer hears of it.
-        assertEquals(1, killed.size)
-        assertFalse("the process is gone", ProcessHandle.of(killed.single()).map { it.isAlive }.orElse(false))
+        assertEquals(1, untidy.size)
+        assertFalse("the process is gone", ProcessHandle.of(untidy.single()).map { it.isAlive }.orElse(false))
     }
 
     @Test
@@ -102,8 +114,8 @@ class ProcessRunnerIntegrationTest {
 
         // Not before the period was over: only a kill ends this process, and that comes after the period.
         assertTrue(started.elapsedNow() >= 1.seconds)
-        assertEquals(1, killed.size)
-        assertFalse(ProcessHandle.of(killed.single()).map { it.isAlive }.orElse(false))
+        assertEquals(1, untidy.size)
+        assertFalse(ProcessHandle.of(untidy.single()).map { it.isAlive }.orElse(false))
     }
 
     @Test
@@ -122,7 +134,7 @@ class ProcessRunnerIntegrationTest {
         assertTrue(result.output.isFailure)
         assertEquals("this is no JSON", result.output.exceptionOrNull()?.message)
         assertEquals(SIGTERM_EXIT, result.exitCode)
-        assertEquals(1, killed.size)
+        assertEquals(1, untidy.size)
     }
 
     @Test
@@ -144,7 +156,7 @@ class ProcessRunnerIntegrationTest {
 
             assertEquals("this is no JSON", result.output.exceptionOrNull()?.message)
             assertEquals(SIGTERM_EXIT, result.exitCode)
-            assertEquals(1, killed.size)
+            assertEquals(1, untidy.size)
             assertTrue("what the shell started is still there", ProcessHandle.of(survivor!!).map { it.isAlive }.orElse(false))
         } finally {
             survivor?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
@@ -152,10 +164,11 @@ class ProcessRunnerIntegrationTest {
     }
 
     @Test
-    fun `a process that ended by itself is not ended again because another still holds its output open`() = runBlocking<Unit> {
-        // The shell leaves a process behind that holds its pipes, writes a line and exits with 3. The line is
-        // read; the end of the output never comes. After the grace period the exit of the shell is the result.
-        val runner = PlatformProcessRunner(gracePeriod = 1.seconds, killPeriod = 120.seconds)
+    fun `a process that ended by itself is the result at once, though another still holds its output open`() = runBlocking<Unit> {
+        // The shell leaves a process behind that holds its pipes and writes a line, and exits with 3. The line
+        // is read; the end of the output never comes. The grace period is longer than the test waits: the
+        // result is there because the shell has exited. Its run was not to be ended, so nothing is tidied up.
+        val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds, drainPeriod = 1.seconds)
         var survivor: Long? = null
 
         try {
@@ -167,41 +180,98 @@ class ProcessRunnerIntegrationTest {
 
             assertEquals(survivor, result.output.getOrThrow())
             assertEquals(3, result.exitCode)
-            assertEquals("nobody was killed", emptyList<Long>(), killed.toList())
+            assertEquals(emptyList<Long>(), untidy.toList())
         } finally {
             survivor?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
         }
     }
 
     @Test
-    fun `a process that has written its output and does not end is given the grace period, then ended`() = runBlocking<Unit> {
-        val runner = PlatformProcessRunner(gracePeriod = 1.seconds, killPeriod = 5.seconds)
+    fun `a process that had died before its run was ended is tidied up after`() = runBlocking<Unit> {
+        // The shell writes its pid and dies (as a cfc that crashes while it writes would), leaving a process
+        // that holds its pipes. What it wrote is found wanting only when it is dead: the run is to be ended,
+        // there is nobody left to ask, and the observer hears that this process tidied up nothing.
+        val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds)
+        var shellPid: Long? = null
+        var survivor: Long? = null
 
-        val result = withTimeout(15.seconds) { runner.run(shell, script("echo done; exec sleep 60"), observer) { it.buffered().readLine() } }
+        try {
+            val result = withTimeout(60.seconds) {
+                runner.run(shell, script("""echo ${'$'}${'$'}; /bin/sh -c 'echo ${'$'}${'$'}; exec sleep 300' & kill -KILL ${'$'}${'$'}"""), observer) { reader ->
+                    val lines = reader.buffered()
+                    val pid = lines.readLine().trim().toLong().also { shellPid = it }
+                    survivor = lines.readLine().trim().toLong()
+                    ProcessHandle.of(pid).ifPresent { it.onExit().get(60, TimeUnit.SECONDS) }
+                    error("this is no JSON")
+                }
+            }
+
+            assertEquals("this is no JSON", result.output.exceptionOrNull()?.message)
+            assertEquals(SIGKILL_EXIT, result.exitCode)
+            assertEquals(listOf(shellPid), untidy.toList())
+        } finally {
+            survivor?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+        }
+    }
+
+    @Test
+    fun `what a process that outlives the run still writes is not listened to`() = runBlocking<Unit> {
+        // The process the shell leaves behind writes to standard error when the test tells it to (a file
+        // appears), which is after the run, and says when it has written (another file).
+        val directory = Files.createTempDirectory("cfc-runner")
+        val go = directory.resolve("go")
+        val written = directory.resolve("written")
+        val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds, drainPeriod = 1.seconds)
+        // (A pipe nobody reads any more is not to end it before it has said so.)
+        val inner = """trap "" PIPE; echo ${'$'}${'$'}; echo during >&2; until [ -e "${'$'}0" ]; do sleep 0.05; done; echo after >&2; : > "${'$'}1"; exec sleep 300"""
+        var survivor: Long? = null
+
+        try {
+            val result = withTimeout(60.seconds) {
+                runner.run(shell, script("""/bin/sh -c '$inner' "$go" "$written" & exit 0"""), observer) { reader ->
+                    reader.buffered().readLine().trim().toLong().also { survivor = it }
+                }
+            }
+            assertEquals(0, result.exitCode)
+
+            Files.createFile(go)
+            withTimeout(60.seconds) { while (!Files.exists(written)) delay(20) }
+            // The line is in the pipe now. Whether it is passed on is up to a thread of the platform; it is
+            // given a moment, in which a listener that was not removed would hear it.
+            delay(500)
+
+            assertFalse("after" in stderrLines)
+        } finally {
+            survivor?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+            go.deleteIfExists()
+            written.deleteIfExists()
+            directory.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun `a process that has written its output and does not end is given the grace period, then ended`() = runBlocking<Unit> {
+        val runner = PlatformProcessRunner(gracePeriod = 1.seconds, killPeriod = 120.seconds)
+        val started = TimeSource.Monotonic.markNow()
+
+        val result = withTimeout(60.seconds) { runner.run(shell, script("echo done; exec sleep 300"), observer) { it.buffered().readLine() } }
 
         assertEquals("done", result.output.getOrThrow())
-        assertTrue("exit code ${result.exitCode}", result.exitCode != 0)
+        assertTrue("not before the period was over", started.elapsedNow() >= 1.seconds)
+        // Asked to end, and ended for that: not killed (that would be 137, after a wait this test does not make).
+        assertEquals(SIGTERM_EXIT, result.exitCode)
+        assertEquals("sleep cannot tidy up as cfc does", 1, untidy.size)
+        assertFalse(ProcessHandle.of(untidy.single()).map { it.isAlive }.orElse(false))
     }
 
     @Test
     fun `a process that ends by itself is not touched, and what it wrote and how it ended is the result`() = runBlocking<Unit> {
         val runner = PlatformProcessRunner()
-        val lines = CopyOnWriteArrayList<String>()
-        val listening = object : ProcessObserver {
-            override fun onStderrLine(line: String) {
-                lines += line
-            }
-
-            override fun onKilled(pid: Long) {
-                killed += pid
-            }
-        }
-
-        val result = runner.run(shell, script("cat; echo to-stderr >&2; exit 3", "from stdin".toByteArray()), listening) { it.readText() }
+        val result = runner.run(shell, script("cat; echo to-stderr >&2; exit 3", "from stdin".toByteArray()), observer) { it.readText() }
 
         assertEquals("from stdin", result.output.getOrThrow())
         assertEquals(3, result.exitCode)
-        assertEquals(listOf("to-stderr"), lines.toList())
-        assertEquals(emptyList<Long>(), killed.toList())
+        assertEquals(listOf("to-stderr"), stderrLines.toList())
+        assertEquals(emptyList<Long>(), untidy.toList())
     }
 }
