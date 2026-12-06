@@ -5,7 +5,7 @@ import org.junit.Test
 
 class LineSplitterTest {
     private val lines = mutableListOf<String>()
-    private val splitter = LineSplitter(lines::add)
+    private val splitter = LineSplitter(onLine = lines::add)
 
     @Test
     fun `chunks that end anywhere are put back together into lines`() {
@@ -38,5 +38,15 @@ class LineSplitterTest {
         splitter.finish()
 
         assertEquals(listOf("a", "rest"), lines)
+    }
+
+    @Test
+    fun `a line without end is cut off, not collected, and the next line is a line again`() {
+        val short = LineSplitter(maxLineLength = 8, onLine = lines::add)
+
+        repeat(1000) { short.append("0123456789") }
+        short.append("\nnext\n")
+
+        assertEquals(listOf("01234567", "next"), lines)
     }
 }

@@ -1,10 +1,14 @@
 package io.github.srcdbgr.cfc.client.process
 
 import io.github.srcdbgr.cfc.client.args.CfcInvocation
+import java.io.Reader
 import java.nio.file.Path
 
-/** What a finished process left: its exit code and its standard output and error, as text. */
-data class ProcessResult(val exitCode: Int, val stdout: String, val stderr: String)
+/**
+ * What a finished process left: its exit code, what was made of its standard output (or why
+ * nothing could be made of it), and the end of its standard error, as text.
+ */
+class ProcessResult<T>(val exitCode: Int, val output: Result<T>, val stderr: String)
 
 /** Follows a process while it runs. Called on a background thread, in the order of the events. */
 interface ProcessObserver {
@@ -12,8 +16,9 @@ interface ProcessObserver {
     fun onStderrLine(line: String) {}
 
     /**
-     * The run was cancelled and the process did not end the way a cancelled cfc does (exit code
-     * 130): it was killed, or ended on its own. A killed process could not tidy up after itself.
+     * The process was made to end before it was done (the caller was cancelled, or its output was
+     * not what was expected) and did not end the way a cancelled cfc does (exit code 130): it was
+     * killed, and so could not tidy up after itself.
      */
     fun onKilled(pid: Long) {}
 
@@ -26,9 +31,13 @@ interface ProcessObserver {
  * Runs cfc as a process. The seam between the client and the operating system: the client is
  * tested against a fake, the real one is [PlatformProcessRunner].
  */
-fun interface CfcProcessRunner {
+interface CfcProcessRunner {
     /**
      * Runs [executable] with [invocation] and suspends until the process has ended.
+     *
+     * Standard output is not collected: [readStdout] is handed the stream while the process runs
+     * and reads from it what it needs, on a background thread, blocking. If it throws, the process
+     * is ended and the failure is in the result.
      *
      * Cancelling the caller asks the process to end the way cfc cancels cleanly (an interrupt, not
      * a kill) and still waits for it, so that when the `CancellationException` reaches the caller
@@ -36,5 +45,5 @@ fun interface CfcProcessRunner {
      *
      * @throws io.github.srcdbgr.cfc.client.model.CfcProtocolException if the process cannot be started
      */
-    suspend fun run(executable: Path, invocation: CfcInvocation, observer: ProcessObserver): ProcessResult
+    suspend fun <T> run(executable: Path, invocation: CfcInvocation, observer: ProcessObserver, readStdout: (Reader) -> T): ProcessResult<T>
 }
