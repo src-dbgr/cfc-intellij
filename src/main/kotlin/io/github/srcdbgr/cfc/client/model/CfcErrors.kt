@@ -13,6 +13,9 @@ enum class CfcErrorKind(val wireName: String?) {
     INVALID_UTF8("invalid_utf8"),
     INTERNAL("internal"),
 
+    /** The root lies in what a version control system keeps for itself, for a run that keeps to its project. cfc itself does not report it. */
+    VCS_METADATA("vcs_metadata"),
+
     /** A kind this plugin does not know: cfc may add kinds within a schema version. Still a failure. */
     UNKNOWN(null),
     ;

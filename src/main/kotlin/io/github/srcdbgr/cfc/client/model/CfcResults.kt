@@ -9,6 +9,9 @@ enum class SkipReason(val wireName: String?) {
     LINK_OUT_OF_PROJECT("link_out_of_project"),
     SPECIAL_FILE("special_file"),
 
+    /** A symbolic link into what a version control system keeps for itself (`.git`, …), which no scan lists. */
+    VCS_METADATA("vcs_metadata"),
+
     /** A directory that was named and that the scan does not list: an ignore file or a pattern hides it. It stands for no file. */
     IGNORED("ignored"),
 
@@ -48,8 +51,35 @@ data class FileEntry(
 
 data class TokenCount(val encoding: String, val count: Long)
 
-/** Something a run did that its caller may not expect. */
-data class CfcWarning(val kind: String, val message: String, val path: String?)
+/** What a warning is about, as its `kind` tells it. */
+enum class WarningKind(val wireName: String?) {
+    /** The output file is a file of the project and was left out of the document; `path` is the file. */
+    OUTPUT_IN_PROJECT("output_in_project"),
+
+    /**
+     * The run has nothing to embed because an ignore file above its root hides every entry of it;
+     * `path` is that ignore file. One warning per file.
+     */
+    IGNORED_FROM_ABOVE("ignored_from_above"),
+
+    /** A kind this plugin does not know: cfc may add kinds within a schema version. Its message still says what it is about. */
+    OTHER(null),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): WarningKind = entries.firstOrNull { it.wireName == name } ?: OTHER
+    }
+}
+
+/** Something a run did, or found, that its caller may not expect. */
+data class CfcWarning(
+    val kind: WarningKind,
+    /** The kind as cfc wrote it, also where [kind] is [WarningKind.OTHER]. */
+    val wireKind: String,
+    /** One sentence for a person, as cfc worded it. */
+    val message: String,
+    val path: String?,
+)
 
 data class ConcatResult(
     val root: String,
@@ -83,6 +113,8 @@ data class PlanResult(
     val leftOutCount: Int,
     /** The files that passed the filters, as far as the [FileFilter] of the run kept them. */
     val files: List<FileEntry>,
+    /** What the run would warn about, as far as a plan can know; empty with a cfc whose plan has no warnings. */
+    val warnings: List<CfcWarning> = emptyList(),
 )
 
 /** What a cfc can do, as `cfc version --json` tells. */
