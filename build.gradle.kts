@@ -6,6 +6,9 @@ import cfcbuild.hostCfcTarget
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
@@ -48,6 +51,9 @@ kotlin {
         apiVersion = KotlinVersion.KOTLIN_2_1
         languageVersion = KotlinVersion.KOTLIN_2_1
         freeCompilerArgs.add("-Xsuppress-version-warnings")
+        // Interfaces of the platform have methods with bodies. Without this the compiler copies each of them
+        // into every implementing class, which then calls API it never meant to (deprecated, internal).
+        jvmDefault = JvmDefaultMode.NO_COMPATIBILITY
         allWarningsAsErrors = true
     }
 }
@@ -89,6 +95,9 @@ changelog {
 }
 
 intellijPlatform {
+    // Nothing to instrument: the plugin is Kotlin only (its nullability is checked by the compiler) and has no UI forms.
+    instrumentCode = false
+
     pluginConfiguration {
         id = providers.gradleProperty("pluginId")
         version = providers.gradleProperty("pluginVersion")
@@ -109,21 +118,45 @@ intellijPlatform {
     }
 
     pluginVerification {
+        // Not only what breaks: the plugin is to use no API that is internal, experimental, deprecated or
+        // not meant to be extended or overridden. The IDEs below are pinned, so the verdict does not change
+        // under an unchanged plugin.
+        failureLevel = listOf(
+            FailureLevel.COMPATIBILITY_PROBLEMS,
+            FailureLevel.INVALID_PLUGIN,
+            FailureLevel.MISSING_DEPENDENCIES,
+            FailureLevel.INTERNAL_API_USAGES,
+            FailureLevel.EXPERIMENTAL_API_USAGES,
+            FailureLevel.DEPRECATED_API_USAGES,
+            FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
+            FailureLevel.NON_EXTENDABLE_API_USAGES,
+            FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            FailureLevel.PLUGIN_STRUCTURE_WARNINGS,
+        )
         ides {
             // The oldest supported IDE, the first unified IntelliJ IDEA, the newest release, and an IDE
             // without the Java plugin (the plugin depends on com.intellij.modules.platform only).
             create(IntelliJPlatformType.IntellijIdeaCommunity, providers.gradleProperty("platformVersion"))
             create(IntelliJPlatformType.IntellijIdea, "2025.3.6.3")
             create(IntelliJPlatformType.IntellijIdea, "2026.3.1")
-            create(IntelliJPlatformType.PyCharm, "2026.3.1")
+            create(IntelliJPlatformType.PyCharm, "2026.3.0.2")
         }
     }
 }
 
+// ./gradlew runLocalIde -PlocalIdePath="/Applications/IntelliJ IDEA.app" runs the plugin in an IDE that is
+// installed on this machine, instead of the one the plugin is compiled against (runIde).
+providers.gradleProperty("localIdePath").orNull?.let { path ->
+    intellijPlatformTesting.runIde.register("runLocalIde") {
+        localPath = file(path)
+    }
+}
+
 tasks {
-    prepareSandbox {
-        // <plugin>/bin/<target>/{cfc, LICENSE, cl100k_base.vocab.LICENSE}: beside lib/, not inside a jar,
-        // so that the executable can be run where it lies.
+    // Every sandbox (the one that is zipped, the one of runIde, the one the tests load the plugin from) gets
+    // <plugin>/bin/<target>/{cfc, LICENSE, cl100k_base.vocab.LICENSE}: beside lib/, not inside a jar, so that
+    // the executable can be run where it lies.
+    withType<PrepareSandboxTask>().configureEach {
         from(extractCfcBinaries) {
             into(pluginName.map { "$it/bin" })
         }
@@ -138,7 +171,8 @@ tasks {
     }
 
     test {
-        // The tests run the cfc the plugin bundles for this machine; CFC_TEST_BINARY names another one.
+        // The tests of the client run the cfc that is bundled for this machine; CFC_TEST_BINARY names another one.
+        // (The tests inside the IDE find it as an installed plugin does: in the sandbox, beside its jar.)
         val bundle = extractCfcBinaries.flatMap { it.bundleDirectory }
         val hostTarget = hostCfcTarget()
         inputs.dir(bundle).withPropertyName("cfcBundle").withPathSensitivity(PathSensitivity.RELATIVE)
