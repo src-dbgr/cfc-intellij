@@ -1,0 +1,60 @@
+<idea-plugin>
+    <id>io.github.srcdbgr.cfc</id>
+    <name>cfc - LLM Context</name>
+    <vendor url="https://github.com/src-dbgr">src-dbgr</vendor>
+
+    <description><![CDATA[
+        <p>Turns files and folders of your project into <b>one document for a language model</b>: a header, the
+        directory tree, and the files, as plain text, Markdown or XML. The work is done by
+        <a href="https://github.com/src-dbgr/context-file-concat">cfc</a> (Context File Concatenator), a fast
+        command-line tool that ships with the plugin.</p>
+        <ul>
+            <li><b>Copy as LLM Context</b> and <b>Save LLM Context As…</b> in the context menu of the Project view,
+                for any selection of files and folders.</li>
+            <li>The <b>LLM Context</b> tool window: filter by extension, glob, name and content, preview which files a
+                run would embed and how large the document would be, count its tokens, then copy or save it.
+                The filters are remembered per project.</li>
+            <li><code>.gitignore</code> is respected, binary files are left out, and every run tells how many files,
+                bytes and tokens (<code>cl100k_base</code>) the document has and which files were skipped.</li>
+            <li>Long runs show progress and can be cancelled; a saved file is only ever replaced by a complete
+                document.</li>
+        </ul>
+        <p>cfc is bundled for macOS (Apple silicon and Intel), Windows (x64) and Linux (x64). On another platform, or to
+        use your own build, set the path of a <code>cfc</code> executable under <b>Settings | Tools | cfc</b>.</p>
+    ]]></description>
+
+    <!-- The platform alone: the plugin works in every IDE that is built on it. -->
+    <depends>com.intellij.modules.platform</depends>
+
+    <resource-bundle>messages.CfcBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="LLM Context"
+                    anchor="right"
+                    secondary="false"
+                    icon="io.github.srcdbgr.cfc.CfcIcons.ToolWindow"
+                    factoryClass="io.github.srcdbgr.cfc.toolwindow.LlmContextToolWindowFactory"/>
+        <applicationConfigurable parentId="tools"
+                                 id="io.github.srcdbgr.cfc.settings"
+                                 instance="io.github.srcdbgr.cfc.settings.CfcConfigurable"
+                                 bundle="messages.CfcBundle"
+                                 key="settings.title"/>
+        <notificationGroup id="cfc"
+                           displayType="BALLOON"
+                           bundle="messages.CfcBundle"
+                           key="notification.group.cfc"/>
+    </extensions>
+
+    <actions>
+        <group id="io.github.srcdbgr.cfc.ProjectViewGroup">
+            <separator/>
+            <action id="io.github.srcdbgr.cfc.CopyAsLlmContext"
+                    class="io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction"
+                    icon="io.github.srcdbgr.cfc.CfcIcons.Action"/>
+            <action id="io.github.srcdbgr.cfc.SaveLlmContextAs"
+                    class="io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction"/>
+            <separator/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="after" relative-to-action="CutCopyPasteGroup"/>
+        </group>
+    </actions>
+</idea-plugin>
