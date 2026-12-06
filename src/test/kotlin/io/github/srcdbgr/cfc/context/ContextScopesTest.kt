@@ -7,61 +7,147 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Which root a selection gets. The repositories are those of a fake locator, except where the disk is read. */
+/**
+ * Which root a selection gets, for a cfc that reads the ignore files above its root and for one
+ * that does not. The repositories are those of a fake locator, except where the disk is read.
+ */
 class ContextScopesTest {
     @get:Rule
     val temporary = TemporaryFolder()
 
-    private val repository = Path.of("/work/repo").toAbsolutePath()
+    private val home = Path.of("/home/me").toAbsolutePath()
+    private val repository = home.resolve("dev/repo")
     private val project = repository.resolve("backend")
-    private val other = Path.of("/work/other-repo").toAbsolutePath()
-    private val plain = Path.of("/work/plain").toAbsolutePath()
+    private val other = home.resolve("dev/other-repo")
+    private val plain = home.resolve("dev/plain")
 
-    /** `/work/repo` and `/work/other-repo` are repositories; nothing else is. */
-    private val scopes = ContextScopes { directory -> listOf(repository, other).firstOrNull { directory.startsWith(it) } }
+    /** The repositories of the tests. A test may add one; the nearest one upwards is the answer, as on disk. */
+    private val repositories = mutableListOf(repository, other)
+    private val scopes = ContextScopes(
+        repositories = { directory -> repositories.filter { directory.startsWith(it) }.maxByOrNull { it.nameCount } },
+        home = home,
+    )
 
     private fun file(path: Path) = SelectedItem(path, isDirectory = false)
 
     private fun directory(path: Path) = SelectedItem(path, isDirectory = true)
 
-    private fun resolve(projectDirectory: Path?, vararg items: SelectedItem) = scopes.ofSelection(items.toList(), projectDirectory)
+    /** With a cfc that reads ignore files from its root downwards only (0.6.0). */
+    private fun downwards(projectDirectory: Path?, vararg items: SelectedItem) =
+        scopes.ofSelection(items.toList(), ProjectPlaces(projectDirectory), ignoreFilesAbove = false)
+
+    /** With a cfc that applies the ignore files above its root. */
+    private fun above(projectDirectory: Path?, vararg items: SelectedItem) =
+        scopes.ofSelection(items.toList(), ProjectPlaces(projectDirectory), ignoreFilesAbove = true)
 
     private fun resolved(scope: ContextScope) = ScopeResolution.Resolved(scope)
 
+    private fun selection(root: Path, files: List<String> = emptyList(), directories: List<String> = emptyList()) =
+        resolved(ContextScope.Selection(root, files, directories))
+
     @Test
     fun `nothing selected is no scope`() {
-        assertEquals(ScopeResolution.Empty, resolve(project))
+        assertEquals(ScopeResolution.Empty, downwards(project))
+        assertEquals(ScopeResolution.Empty, above(project))
     }
 
-    // --- the root is the repository --------------------------------------------------------------
+    // --- a project below the root of its repository ----------------------------------------------
 
     @Test
-    fun `a project below the root of its repository is taken from the repository, so that its ignore files apply`() {
+    fun `a cfc that reads no ignore file above its root is run from the repository, so that its ignore files apply`() {
         assertEquals(
-            resolved(ContextScope.Selection(repository, files = listOf("backend/.env", "backend/src/App.kt"), directories = emptyList())),
-            resolve(project, file(project.resolve("src/App.kt")), file(project.resolve(".env"))),
+            selection(repository, files = listOf("backend/.env", "backend/src/App.kt")),
+            downwards(project, file(project.resolve("src/App.kt")), file(project.resolve(".env"))),
+        )
+        assertEquals(selection(repository, directories = listOf("backend")), downwards(project, directory(project)))
+    }
+
+    @Test
+    fun `a cfc that applies the ignore files above its root is run from the project, and nothing outside of it is scanned`() {
+        assertEquals(
+            selection(project, files = listOf(".env", "src/App.kt")),
+            above(project, file(project.resolve("src/App.kt")), file(project.resolve(".env"))),
+        )
+        assertEquals(selection(project, directories = listOf("src")), above(project, directory(project.resolve("src"))))
+        assertEquals(resolved(ContextScope.Directory(project)), above(project, directory(project)))
+    }
+
+    // --- the project is the repository, or holds one ---------------------------------------------
+
+    @Test
+    fun `a project that is a repository is the root, for every cfc`() {
+        val items = arrayOf(file(repository.resolve("README.md")), directory(repository.resolve("docs")))
+        val expected = selection(repository, files = listOf("README.md"), directories = listOf("docs"))
+
+        assertEquals(expected, downwards(repository, *items))
+        assertEquals(expected, above(repository, *items))
+        assertEquals(resolved(ContextScope.Directory(repository)), above(repository, directory(repository)))
+        assertEquals(resolved(ContextScope.Directory(repository)), downwards(repository, file(repository.resolve("a")), directory(repository)))
+    }
+
+    @Test
+    fun `a repository in the project is a root of its own, for every cfc`() {
+        val nested = plain.resolve("vendor/library")
+        repositories.add(nested)
+        val item = file(nested.resolve("src/Lib.kt"))
+
+        assertEquals(selection(nested, files = listOf("src/Lib.kt")), downwards(plain, item))
+        assertEquals(selection(nested, files = listOf("src/Lib.kt")), above(plain, item))
+        // Together with a file of the project around it, the selection has two roots.
+        assertEquals(ScopeResolution.SeveralRoots(listOf(plain, nested)), above(plain, item, file(plain.resolve("README.md"))))
+    }
+
+    // --- the home directory is a repository ------------------------------------------------------
+
+    @Test
+    fun `a repository that is the home directory is never the root, whatever cfc can do`() {
+        repositories.clear()
+        repositories.add(home) // dotfiles kept in git
+        val notes = home.resolve("dev/notes")
+        val item = file(notes.resolve("todo.md"))
+
+        // Not the home directory: the project. (With a cfc that reads no ignore file above its root, those of
+        // the home directory then do not apply; a run over the home directory would be the alternative.)
+        assertEquals(selection(notes, files = listOf("todo.md")), downwards(notes, item))
+        assertEquals(selection(notes, files = listOf("todo.md")), above(notes, item))
+        assertEquals(ContextScope.Directory(notes), scopes.ofDirectory(notes, ignoreFilesAbove = false))
+        assertEquals(ContextScope.Directory(notes.resolve("sub")), scopes.ofDirectory(notes.resolve("sub"), ignoreFilesAbove = false))
+    }
+
+    @Test
+    fun `a repository that holds the home directory is never the root either`() {
+        repositories.clear()
+        repositories.add(home.parent)
+        val notes = home.resolve("dev/notes")
+
+        assertEquals(selection(notes, files = listOf("todo.md")), downwards(notes, file(notes.resolve("todo.md"))))
+        // Outside of the project as well: the folder of the file, not the home directory.
+        assertEquals(selection(home.resolve("Downloads"), files = listOf("a.txt")), downwards(notes, file(home.resolve("Downloads/a.txt"))))
+    }
+
+    @Test
+    fun `a repository below the home directory is a root as ever`() {
+        // The limit is the home directory itself, not what lies in it: the first tests of this class are below it.
+        assertEquals(selection(repository, files = listOf("backend/App.kt")), downwards(project, file(project.resolve("App.kt"))))
+    }
+
+    @Test
+    fun `without a known home directory there is no limit`() {
+        val unlimited = ContextScopes(repositories = { home }, home = null)
+
+        assertEquals(
+            selection(home, files = listOf("dev/notes/todo.md")),
+            unlimited.ofSelection(listOf(file(home.resolve("dev/notes/todo.md"))), ProjectPlaces(home.resolve("dev/notes")), ignoreFilesAbove = false),
         )
     }
 
-    @Test
-    fun `the project directory itself is a part of its repository, not a root`() {
-        assertEquals(
-            resolved(ContextScope.Selection(repository, files = emptyList(), directories = listOf("backend"))),
-            resolve(project, directory(project)),
-        )
-    }
-
-    @Test
-    fun `the root of the repository is everything`() {
-        assertEquals(resolved(ContextScope.Directory(repository)), resolve(project, directory(repository)))
-        assertEquals(resolved(ContextScope.Directory(repository)), resolve(project, file(project.resolve("a.txt")), directory(repository)))
-    }
+    // --- details of a selection ------------------------------------------------------------------
 
     @Test
     fun `files and folders mix, and what lies below a selected folder is already selected`() {
         assertEquals(
-            resolved(ContextScope.Selection(repository, files = listOf("README.md"), directories = listOf("backend/src", "docs"))),
-            resolve(
+            selection(repository, files = listOf("README.md"), directories = listOf("backend/src", "docs")),
+            downwards(
                 project,
                 directory(project.resolve("src")),
                 file(project.resolve("src/main/App.kt")),
@@ -75,41 +161,58 @@ class ContextScopesTest {
     @Test
     fun `an item that is selected twice counts once, however its path is written`() {
         assertEquals(
-            resolved(ContextScope.Selection(repository, files = listOf("backend/App.kt"), directories = emptyList())),
-            resolve(project, file(project.resolve("App.kt")), file(project.resolve("src/../App.kt"))),
+            selection(project, files = listOf("App.kt")),
+            above(project, file(project.resolve("App.kt")), file(project.resolve("src/../App.kt"))),
         )
     }
 
-    // --- outside of any repository ---------------------------------------------------------------
+    // --- outside of any repository, and outside of the project -----------------------------------
 
     @Test
     fun `without a repository the project directory is the root`() {
-        assertEquals(
-            resolved(ContextScope.Selection(plain, files = listOf("src/App.kt"), directories = listOf("docs"))),
-            resolve(plain, file(plain.resolve("src/App.kt")), directory(plain.resolve("docs"))),
-        )
-        assertEquals(resolved(ContextScope.Directory(plain)), resolve(plain, directory(plain)))
+        listOf(::downwards, ::above).forEach { resolve ->
+            assertEquals(
+                selection(plain, files = listOf("src/App.kt"), directories = listOf("docs")),
+                resolve(plain, arrayOf(file(plain.resolve("src/App.kt")), directory(plain.resolve("docs")))),
+            )
+            assertEquals(resolved(ContextScope.Directory(plain)), resolve(plain, arrayOf(directory(plain))))
+        }
     }
 
     @Test
-    fun `a folder outside of the project and of any repository is a root of its own`() {
+    fun `a content root outside of the project directory is a place of the project`() {
+        val shared = home.resolve("dev/shared-module")
+        val places = ProjectPlaces(plain, contentRoots = listOf(plain.resolve("module"), shared, shared.resolve("nested")))
+
+        // In the project directory, that is the root, whatever content roots lie in it ...
+        assertEquals(
+            selection(plain, files = listOf("module/A.kt")),
+            scopes.ofSelection(listOf(file(plain.resolve("module/A.kt"))), places, ignoreFilesAbove = true),
+        )
+        // ... and outside of it, the outermost content root that holds the selection.
+        assertEquals(
+            selection(shared, files = listOf("nested/B.kt")),
+            scopes.ofSelection(listOf(file(shared.resolve("nested/B.kt"))), places, ignoreFilesAbove = true),
+        )
+        // Two places of a project are two roots.
+        assertEquals(
+            ScopeResolution.SeveralRoots(listOf(plain, shared)),
+            scopes.ofSelection(listOf(file(plain.resolve("A.kt")), file(shared.resolve("B.kt"))), places, ignoreFilesAbove = true),
+        )
+    }
+
+    @Test
+    fun `outside of the project a repository is the root, and without one what was selected`() {
         val elsewhere = Path.of("/elsewhere/library").toAbsolutePath()
-
-        assertEquals(resolved(ContextScope.Directory(elsewhere)), resolve(plain, directory(elsewhere)))
-    }
-
-    @Test
-    fun `files outside of the project and of any repository are taken from their directory`() {
-        val elsewhere = Path.of("/elsewhere/notes").toAbsolutePath()
-
-        assertEquals(
-            resolved(ContextScope.Selection(elsewhere, files = listOf("a.md", "b.md"), directories = emptyList())),
-            resolve(plain, file(elsewhere.resolve("b.md")), file(elsewhere.resolve("a.md"))),
-        )
-        assertEquals(
-            resolved(ContextScope.Selection(elsewhere, files = listOf("a.md"), directories = emptyList())),
-            resolve(null, file(elsewhere.resolve("a.md"))),
-        )
+        listOf(::downwards, ::above).forEach { resolve ->
+            assertEquals(selection(other, files = listOf("src/Lib.kt")), resolve(plain, arrayOf(file(other.resolve("src/Lib.kt")))))
+            assertEquals(resolved(ContextScope.Directory(elsewhere)), resolve(plain, arrayOf(directory(elsewhere))))
+            assertEquals(
+                selection(elsewhere, files = listOf("a.md", "b.md")),
+                resolve(plain, arrayOf(file(elsewhere.resolve("b.md")), file(elsewhere.resolve("a.md")))),
+            )
+            assertEquals(selection(elsewhere, files = listOf("a.md")), resolve(null, arrayOf(file(elsewhere.resolve("a.md")))))
+        }
     }
 
     // --- a selection without a root of its own ---------------------------------------------------
@@ -118,47 +221,50 @@ class ContextScopesTest {
     fun `a selection across two repositories is refused, with the two`() {
         assertEquals(
             ScopeResolution.SeveralRoots(listOf(other, repository)),
-            resolve(project, file(project.resolve("App.kt")), file(other.resolve("Lib.kt"))),
+            downwards(project, file(project.resolve("App.kt")), file(other.resolve("Lib.kt"))),
         )
-    }
-
-    @Test
-    fun `a selection across a repository and a folder outside of it is refused`() {
-        val outside = Path.of("/elsewhere/notes").toAbsolutePath()
-
         assertEquals(
-            ScopeResolution.SeveralRoots(listOf(outside, repository)),
-            resolve(project, file(project.resolve("App.kt")), file(outside.resolve("todo.md"))),
+            ScopeResolution.SeveralRoots(listOf(other, project)),
+            above(project, file(project.resolve("App.kt")), file(other.resolve("Lib.kt"))),
         )
     }
 
     @Test
     fun `the root is never a directory that merely holds the selection`() {
         // Two folders in the home directory: the home directory is not what was selected.
-        val home = Path.of("/home/me").toAbsolutePath()
-
         assertEquals(
             ScopeResolution.SeveralRoots(listOf(home.resolve("a"), home.resolve("b"))),
-            resolve(plain, directory(home.resolve("a")), directory(home.resolve("b"))),
+            downwards(plain, directory(home.resolve("a")), directory(home.resolve("b"))),
         )
         assertEquals(
             ScopeResolution.SeveralRoots(listOf(home.resolve("a"), home.resolve("b"))),
-            resolve(plain, file(home.resolve("a/x.txt")), file(home.resolve("b/y.txt"))),
+            above(plain, file(home.resolve("a/x.txt")), file(home.resolve("b/y.txt"))),
         )
     }
 
     // --- a directory that is named ---------------------------------------------------------------
 
     @Test
-    fun `a named directory in a repository is a part of the repository`() {
-        assertEquals(ContextScope.Selection(repository, emptyList(), listOf("backend")), scopes.ofDirectory(project))
-        assertEquals(ContextScope.Selection(repository, emptyList(), listOf("backend/src")), scopes.ofDirectory(project.resolve("src/../src")))
+    fun `a named directory in a repository is a part of the repository for a cfc that reads no ignore file above its root`() {
+        assertEquals(ContextScope.Selection(repository, emptyList(), listOf("backend")), scopes.ofDirectory(project, ignoreFilesAbove = false))
+        assertEquals(
+            ContextScope.Selection(repository, emptyList(), listOf("backend/src")),
+            scopes.ofDirectory(project.resolve("src/../src"), ignoreFilesAbove = false),
+        )
+    }
+
+    @Test
+    fun `a named directory is the root for a cfc that applies the ignore files above it`() {
+        assertEquals(ContextScope.Directory(project), scopes.ofDirectory(project, ignoreFilesAbove = true))
+        assertEquals(ContextScope.Directory(project.resolve("src")), scopes.ofDirectory(project.resolve("src/../src"), ignoreFilesAbove = true))
     }
 
     @Test
     fun `a named directory that is a repository, or in none, is a root`() {
-        assertEquals(ContextScope.Directory(repository), scopes.ofDirectory(repository))
-        assertEquals(ContextScope.Directory(plain.resolve("docs")), scopes.ofDirectory(plain.resolve("docs")))
+        listOf(false, true).forEach { ignoreFilesAbove ->
+            assertEquals(ContextScope.Directory(repository), scopes.ofDirectory(repository, ignoreFilesAbove))
+            assertEquals(ContextScope.Directory(plain.resolve("docs")), scopes.ofDirectory(plain.resolve("docs"), ignoreFilesAbove))
+        }
     }
 
     // --- where a repository is, on disk ----------------------------------------------------------

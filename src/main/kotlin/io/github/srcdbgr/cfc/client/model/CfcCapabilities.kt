@@ -23,6 +23,14 @@ data class CfcCapabilities(val features: Set<String>) {
      */
     val treeSelection: Boolean get() = TREE_SELECTION in features
 
+    /**
+     * cfc applies the ignore files of a repository whatever its root is: also those of the
+     * directories above the root, up to the root of the repository. Without it cfc reads ignore
+     * files from its root downwards only, and has to be run from the root of the repository for
+     * them to apply.
+     */
+    val ignoreFilesAbove: Boolean get() = IGNORE_FILES_ABOVE in features
+
     companion object {
         /** `--files-from`, `--progress` and `--include-document`: what every invocation of the client relies on. */
         val REQUIRED: Set<String> = setOf("files_from", "progress", "include_document")
@@ -30,5 +38,6 @@ data class CfcCapabilities(val features: Set<String>) {
         // The abilities that came after cfc 0.6.0, as docs/cli.md of cfc names them.
         const val DIRECTORIES_IN_FILES: String = "directories_in_files"
         const val TREE_SELECTION: String = "tree_selection"
+        const val IGNORE_FILES_ABOVE: String = "ignore_files_above"
     }
 }
