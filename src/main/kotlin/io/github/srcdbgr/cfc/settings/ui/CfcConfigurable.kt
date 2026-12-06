@@ -1,34 +1,29 @@
-package io.github.srcdbgr.cfc.settings
+package io.github.srcdbgr.cfc.settings.ui
 
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.BoundSearchableConfigurable
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
-import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.builder.AlignX
-import com.intellij.ui.dsl.builder.COLUMNS_SHORT
-import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
-import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
-import com.intellij.ui.dsl.builder.toNullableProperty
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
-import io.github.srcdbgr.cfc.client.model.CfcFormat
-import io.github.srcdbgr.cfc.context.ListText
-import io.github.srcdbgr.cfc.context.SizeText
-import io.github.srcdbgr.cfc.notification.Presentation
+import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.CfcService
-import io.github.srcdbgr.cfc.ui.FormatNames
+import io.github.srcdbgr.cfc.settings.CfcSettings
+import io.github.srcdbgr.cfc.ui.formatComboBox
+import io.github.srcdbgr.cfc.ui.listField
+import io.github.srcdbgr.cfc.ui.sizeField
 
-/** Settings | Tools | cfc. */
+/** Settings | Tools | cfc: the page that edits [CfcSettings]. */
 class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.title"), "cfc", CfcPlugin.SETTINGS_ID) {
     private val settings get() = CfcSettings.getInstance()
     private var page: DialogPanel? = null
@@ -67,35 +62,27 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
             }
             group(CfcBundle.message("settings.group.defaults")) {
                 row(CfcBundle.message("settings.format")) {
-                    comboBox(CfcFormat.entries, FormatNames.renderer())
-                        .bindItem(settings::defaultFormat.toNullableProperty())
+                    formatComboBox(settings::defaultFormat)
                 }
                 row(CfcBundle.message("settings.max.clipboard")) {
-                    textField()
-                        .columns(COLUMNS_SHORT)
-                        .bindText({ settings.maxClipboardBytes?.let(SizeText::format).orEmpty() }, { settings.maxClipboardBytes = SizeText.parse(it) })
-                        .validationOnInput { field -> sizeError(field.text) }
-                        .validationOnApply { field -> sizeError(field.text) }
-                        .comment(CfcBundle.message("settings.max.clipboard.comment"))
+                    sizeField({ settings.maxClipboardBytes ?: 0 }, { settings.maxClipboardBytes = it.takeIf { size -> size > 0 } })
+                        .comment(CfcBundle.message("settings.max.clipboard.comment", Presentation.size(CfcService.MAX_DOCUMENT_BYTES)))
                 }
                 row {
                     checkBox(CfcBundle.message("settings.respect.gitignore")).bindSelected(settings::respectGitignore)
                 }
                 row {
                     checkBox(CfcBundle.message("settings.include.tree")).bindSelected(settings::includeTree)
+                        .comment(CfcBundle.message("settings.include.tree.comment"))
                 }
                 row(CfcBundle.message("settings.always.ignore")) {
-                    expandableTextField({ ListText.parse(it).toMutableList() }, ListText::format)
-                        .bindText({ ListText.format(settings.alwaysIgnore) }, { settings.alwaysIgnore = ListText.parse(it) })
+                    listField({ settings.alwaysIgnore }, { settings.alwaysIgnore = it })
                         .align(AlignX.FILL)
                         .comment(CfcBundle.message("settings.always.ignore.comment"))
                 }
             }
         }.also { page = it }
     }
-
-    private fun sizeError(text: String): ValidationInfo? =
-        if (text.isBlank() || SizeText.parse(text) != null) null else ValidationInfo(CfcBundle.message("validation.size"))
 
     /** Asks the executable of the field what it is; modal, as the page cannot be worked with meanwhile. */
     private fun test(customPath: String, result: JBLabel) {

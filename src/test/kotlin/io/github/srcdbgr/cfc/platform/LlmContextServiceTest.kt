@@ -5,14 +5,14 @@ import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.CfcPlugin
+import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
-import io.github.srcdbgr.cfc.context.ContextFilters
 import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
@@ -32,6 +32,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The operations of the plugin from end to end inside the IDE: a selection of virtual files, the
  * real cfc, the clipboard, the notifications.
+ *
+ * The sample project is a repository of its own (it has a `.git`), so that what lies above the
+ * temporary directory of the machine has no say in which root a selection gets.
  */
 class LlmContextServiceTest : BasePlatformTestCase() {
     private lateinit var sample: SampleProject
@@ -46,7 +49,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         TestCfc.executable() // skips the test on a machine without a cfc
         // No path in the settings: the cfc that is bundled with the plugin, found as an installed plugin finds it.
         CfcSettings.getInstance().customBinaryPath = System.getenv("CFC_TEST_BINARY").orEmpty()
-        sample = SampleProject(temporaryDirectory("cfc-service"))
+        sample = repository("cfc-service")
         project.messageBus.connect(testRootDisposable).subscribe(
             Notifications.TOPIC,
             object : Notifications {
@@ -55,7 +58,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
                 }
             },
         )
-        CopyPasteManager.getInstance().setContents(StringSelection("what was on the clipboard before"))
+        CopyPasteManager.getInstance().setContents(StringSelection(BEFORE))
     }
 
     override fun tearDown() {
@@ -73,15 +76,20 @@ class LlmContextServiceTest : BasePlatformTestCase() {
             Disposer.register(testRootDisposable) { directory.toFile().deleteRecursively() }
         }
 
-    private fun virtualFile(relativePath: String): VirtualFile =
-        checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(sample.root.resolve(relativePath)))
+    private fun repository(prefix: String): SampleProject = SampleProject(temporaryDirectory(prefix)).apply {
+        write(".git/HEAD", "ref: refs/heads/main\n")
+    }
 
-    private fun selection(vararg relativePaths: String, filters: ContextFilters = ContextFilters()) =
-        ContextSpec(ContextSource.Selection(relativePaths.map(::virtualFile)), filters)
+    private fun virtualFile(path: Path): VirtualFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)) { path }
+
+    private fun selection(vararg relativePaths: String, filters: CfcFilters = CfcFilters()) =
+        ContextSpec(ContextSource.Selection(relativePaths.map { virtualFile(sample.root.resolve(it)) }), filters)
 
     private fun clipboard(): String = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor).orEmpty()
 
     private fun <T> await(operation: suspend () -> T): T = runBlocking { withTimeout(60.seconds) { operation() } }
+
+    private fun copy(spec: ContextSpec) = await { service.copyToClipboard(spec).join() }
 
     fun `test the plugin finds the cfc that is bundled with it, beside its jar`() {
         if (System.getenv("CFC_TEST_BINARY") != null) return
@@ -94,8 +102,10 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue("${binary.path} is not below $plugin", binary.path.startsWith(plugin.resolve("bin")))
     }
 
+    // --- copy ------------------------------------------------------------------------------------
+
     fun `test copying a selection of a folder and a file puts their document on the clipboard and says what it holds`() {
-        await { service.copyToClipboard(selection("src", "README.md", "logo.png")).join() }
+        copy(selection("src", "README.md", "logo.png"))
 
         val document = clipboard()
         assertTrue(document, document.contains("fn main() {}"))
@@ -112,12 +122,71 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(notification.content, notification.content.contains("logo.png (binary)"))
     }
 
+    fun `test the document of one file is that file, not the listing of its repository`() {
+        sample.grow(directories = 10, filesPerDirectory = 100, bytesPerFile = 8)
+
+        copy(selection("README.md"))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("# Sample"))
+        assertTrue("${document.length} characters for a file of 9", document.length < 600)
+        assertFalse(document.contains("f99.txt"))
+    }
+
+    fun `test the whole repository is copied with its tree, and without the data of the repository`() {
+        copy(selection(""))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("DIRECTORY TREE"))
+        assertTrue(document, document.contains("fn main() {}"))
+        assertFalse(document, document.contains("refs/heads"))
+        assertFalse(document, document.contains(".git/"))
+    }
+
+    fun `test a folder below the root of a repository is copied without what the repository ignores`() {
+        // The .gitignore of the sample names *.log and build/; "src" is what a project opened below the root would hold.
+        sample.write("src/debug.log", "SECRET in a log\n")
+        sample.write("src/build/out.txt", "build output\n")
+
+        copy(selection("src"))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("fn main() {}"))
+        assertFalse(document, document.contains("SECRET in a log"))
+        assertFalse(document, document.contains("build output"))
+    }
+
+    fun `test a selection that yields no file leaves the clipboard alone and says so`() {
+        copy(selection("build"))
+
+        assertEquals(BEFORE, clipboard())
+        val notification = notifications.single()
+        assertEquals(NotificationType.WARNING, notification.type)
+        assertEquals("No file to embed", notification.title)
+    }
+
+    fun `test a selection across two repositories is refused with the two, and nothing is run`() {
+        val other = repository("cfc-other")
+        val spec = ContextSpec(
+            ContextSource.Selection(listOf(virtualFile(sample.root.resolve("README.md")), virtualFile(other.root.resolve("README.md")))),
+            CfcFilters(),
+        )
+
+        copy(spec)
+
+        assertEquals(BEFORE, clipboard())
+        val notification = notifications.single()
+        assertEquals("The selection has no common root", notification.title)
+        assertTrue(notification.content, notification.content.contains(sample.root.toString()))
+        assertTrue(notification.content, notification.content.contains(other.root.toString()))
+    }
+
     fun `test a document beyond the clipboard limit is not copied, and saving it instead is offered`() {
         CfcSettings.getInstance().maxClipboardBytes = 64
 
-        await { service.copyToClipboard(selection("src")).join() }
+        copy(selection("src"))
 
-        assertEquals("what was on the clipboard before", clipboard())
+        assertEquals(BEFORE, clipboard())
         val notification = notifications.single()
         assertEquals(NotificationType.WARNING, notification.type)
         assertEquals("The document is too large", notification.title)
@@ -125,18 +194,38 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(listOf("Save to File Instead…", "Configure…"), notification.actions.map { it.templateText })
     }
 
-    fun `test without a clipboard limit any document is copied`() {
+    fun `test without a clipboard limit a document is copied`() {
         CfcSettings.getInstance().maxClipboardBytes = null
 
-        await { service.copyToClipboard(selection("src")).join() }
+        copy(selection("src"))
 
         assertTrue(clipboard().contains("fn main() {}"))
     }
 
+    fun `test a second run while one is under way is refused, and the first is not disturbed`() {
+        val large = selection("")
+        val small = selection("README.md")
+        // A run takes its turn when it is asked for, so the second finds the first under way however fast that is.
+        val first = service.copyToClipboard(large)
+        val second = service.copyToClipboard(small)
+        await { second.join() }
+        assertEquals("A context is already being generated", notifications.first().title)
+
+        await { first.join() }
+        assertTrue(clipboard().contains("fn main() {}"))
+        assertEquals(listOf("A context is already being generated", "LLM context copied to the clipboard"), notifications.map { it.title })
+
+        // And when it is done, the next one has its turn.
+        copy(selection("README.md"))
+        assertEquals("LLM context copied to the clipboard", notifications.last().title)
+    }
+
+    // --- save ------------------------------------------------------------------------------------
+
     fun `test saving writes the document to the file, in the format of the filters`() {
         val output = temporaryDirectory("cfc-out").resolve("context.xml")
 
-        await { service.saveToFile(selection("src", filters = ContextFilters(format = CfcFormat.XML)), output).join() }
+        await { service.saveToFile(selection("src", filters = CfcFilters(format = CfcFormat.XML)), output).join() }
 
         val document = Files.readString(output)
         assertTrue(document, document.contains("fn main() {}"))
@@ -148,10 +237,20 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertNotNull("the IDE knows the new file", LocalFileSystem.getInstance().findFileByNioFile(output))
     }
 
-    fun `test a directory is previewed and measured as a whole, with the patterns that are always ignored`() {
-        Files.createDirectories(sample.root.resolve(".git"))
-        sample.write(".git/config", "[core]\n")
-        val spec = ContextSpec(ContextSource.Directory(sample.root), ContextFilters())
+    fun `test saving a selection that yields no file leaves an earlier document as it is`() {
+        val output = temporaryDirectory("cfc-out").resolve("context.txt")
+        Files.writeString(output, "the document of an earlier run")
+
+        await { service.saveToFile(selection("build"), output).join() }
+
+        assertEquals("the document of an earlier run", Files.readString(output))
+        assertEquals("No file to embed", notifications.single().title)
+    }
+
+    // --- preview and count -----------------------------------------------------------------------
+
+    fun `test a directory is previewed and measured as a whole, without what is always ignored`() {
+        val spec = ContextSpec(ContextSource.Directory(sample.root), CfcFilters())
 
         val plan = checkNotNull(await { service.preview(spec) })
         val measured = checkNotNull(await { service.measure(spec) })
@@ -163,8 +262,20 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(notifications.isEmpty())
     }
 
+    fun `test a directory below the root of a repository is taken from the repository`() {
+        sample.write("src/debug.log", "ignored by the .gitignore of the root\n")
+        val spec = ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters())
+
+        val plan = checkNotNull(await { service.preview(spec) })
+
+        assertEquals(sample.root.toString(), plan.root)
+        assertEquals(listOf("src/main.rs", "src/util/strings.rs"), plan.files.map { it.relativePath })
+    }
+
+    // --- failures --------------------------------------------------------------------------------
+
     fun `test a failure of cfc is told, and the operation yields nothing`() {
-        val spec = ContextSpec(ContextSource.Directory(sample.root), ContextFilters(ignorePatterns = listOf("[")))
+        val spec = ContextSpec(ContextSource.Directory(sample.root), CfcFilters(ignorePatterns = listOf("[")))
 
         assertNull(await { service.preview(spec) })
 
@@ -174,19 +285,23 @@ class LlmContextServiceTest : BasePlatformTestCase() {
     }
 
     fun `test an executable that is no cfc is told, with the way to the settings`() {
-        CfcSettings.getInstance().customBinaryPath = Path.of(sample.root.toString(), "no-such-cfc").toString()
+        CfcSettings.getInstance().customBinaryPath = sample.root.resolve("no-such-cfc").toString()
 
-        await { service.copyToClipboard(selection("src")).join() }
+        copy(selection("src"))
 
-        assertEquals("what was on the clipboard before", clipboard())
+        assertEquals(BEFORE, clipboard())
         val notification = notifications.single()
         assertEquals("cfc cannot be run", notification.title)
         assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
     }
 
     fun `test an empty selection is told`() {
-        await { service.copyToClipboard(ContextSpec(ContextSource.Selection(emptyList()), ContextFilters())).join() }
+        copy(ContextSpec(ContextSource.Selection(emptyList()), CfcFilters()))
 
         assertEquals("Nothing to generate a context from", notifications.single().title)
+    }
+
+    private companion object {
+        const val BEFORE = "what was on the clipboard before"
     }
 }

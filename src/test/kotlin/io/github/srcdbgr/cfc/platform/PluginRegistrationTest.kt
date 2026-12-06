@@ -11,8 +11,10 @@ import io.github.srcdbgr.cfc.CfcIcons
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction
 import io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction
-import io.github.srcdbgr.cfc.settings.CfcConfigurable
+import io.github.srcdbgr.cfc.notification.UserPrompts
+import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.toolwindow.LlmContextToolWindowFactory
+import io.github.srcdbgr.cfc.ui.IdeUserPrompts
 
 /** What `plugin.xml` declares is what the code refers to, and it loads. */
 class PluginRegistrationTest : BasePlatformTestCase() {
@@ -63,5 +65,18 @@ class PluginRegistrationTest : BasePlatformTestCase() {
             val svg = checkNotNull(CfcIcons::class.java.getResource(resource)) { "no $resource" }.readText()
             assertTrue(resource, svg.trimStart().startsWith("<svg"))
         }
+    }
+
+    fun `test the plugin needs the platform and its language-independent part, and nothing else`() {
+        val descriptor = checkNotNull(javaClass.getResource("/META-INF/plugin.xml")).readText()
+
+        assertEquals(
+            listOf("com.intellij.modules.platform", "com.intellij.modules.lang"),
+            Regex("<depends>([^<]+)</depends>").findAll(descriptor).map { it.groupValues[1] }.toList(),
+        )
+    }
+
+    fun `test the prompts of the notifications are the dialogs of the IDE`() {
+        assertInstanceOf(project.getService(UserPrompts::class.java), IdeUserPrompts::class.java)
     }
 }

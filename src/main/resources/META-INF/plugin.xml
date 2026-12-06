@@ -23,12 +23,20 @@
         use your own build, set the path of a <code>cfc</code> executable under <b>Settings | Tools | cfc</b>.</p>
     ]]></description>
 
-    <!-- The platform alone: the plugin works in every IDE that is built on it. -->
+    <!--
+        The platform, and its language-independent part "lang", which holds the Project view the plugin
+        reads the selection of. Both are in every IDE that is built on the IntelliJ Platform; no
+        language and no product is needed.
+    -->
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
 
     <resource-bundle>messages.CfcBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- What a notification may ask the user for; the notifications do not know the dialogs. -->
+        <projectService serviceInterface="io.github.srcdbgr.cfc.notification.UserPrompts"
+                        serviceImplementation="io.github.srcdbgr.cfc.ui.IdeUserPrompts"/>
         <toolWindow id="LLM Context"
                     anchor="right"
                     secondary="false"
@@ -36,7 +44,7 @@
                     factoryClass="io.github.srcdbgr.cfc.toolwindow.LlmContextToolWindowFactory"/>
         <applicationConfigurable parentId="tools"
                                  id="io.github.srcdbgr.cfc.settings"
-                                 instance="io.github.srcdbgr.cfc.settings.CfcConfigurable"
+                                 instance="io.github.srcdbgr.cfc.settings.ui.CfcConfigurable"
                                  bundle="messages.CfcBundle"
                                  key="settings.title"/>
         <notificationGroup id="cfc"

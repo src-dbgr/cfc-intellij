@@ -1,4 +1,4 @@
-package io.github.srcdbgr.cfc.notification
+package io.github.srcdbgr.cfc.presentation
 
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.text.StringUtil
@@ -8,6 +8,7 @@ import io.github.srcdbgr.cfc.client.model.CfcBinaryException
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcException
 import io.github.srcdbgr.cfc.client.model.CfcFailedException
+import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.FileEntry
@@ -18,8 +19,8 @@ import java.text.NumberFormat
 
 /**
  * How the values of the client are worded for a person: the one place that maps a skip reason, an
- * error kind or a binary problem to a text of the bundle. Notifications and the tool window both
- * word them here, so they say the same.
+ * error kind or a binary problem to a text of the bundle. Notifications, the tool window and the
+ * settings page all word them here, so they say the same.
  */
 object Presentation {
     @NlsSafe
@@ -59,7 +60,7 @@ object Presentation {
             CfcErrorKind.CANCELLED -> CfcBundle.message("failure.title.cancelled")
             CfcErrorKind.USAGE, CfcErrorKind.INTERNAL, CfcErrorKind.UNKNOWN -> CfcBundle.message("failure.title.generic")
         }
-        is CfcProtocolException, is CfcSchemaException -> CfcBundle.message("failure.title.protocol")
+        is CfcProtocolException, is CfcSchemaException, is CfcOutputLimitException -> CfcBundle.message("failure.title.protocol")
     }
 
     /** What went wrong, in a sentence or two. */
@@ -75,6 +76,7 @@ object Presentation {
         }
         is CfcSchemaException -> CfcBundle.message("failure.schema", failure.found, failure.supported)
         is CfcProtocolException -> CfcBundle.message("failure.protocol", failure.message.orEmpty())
+        is CfcOutputLimitException -> CfcBundle.message("failure.output.limit", count(failure.limit))
     }
 
     @Nls

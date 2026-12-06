@@ -6,23 +6,28 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
-import io.github.srcdbgr.cfc.context.ContextFilters
-import io.github.srcdbgr.cfc.settings.CfcConfigurable
+import io.github.srcdbgr.cfc.services.ProjectDirectory
+import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
+import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.toolwindow.ContextForm
 import io.github.srcdbgr.cfc.toolwindow.LlmContextPanel
+import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JTable
 
 /** The form of the tool window and the settings page are built, and what they show is what they hold. */
 class UserInterfaceTest : BasePlatformTestCase() {
+    /** The project of the test has no directory on disk, so a directory has to be named, and absolutely. */
+    private val somewhere = Path.of("work").toAbsolutePath().toString()
+
     private val everythingSet = ToolWindowSettings(
         scopeMode = ScopeMode.PROJECT_VIEW_SELECTION,
-        directory = "/work/project/sub",
-        filters = ContextFilters(
+        directory = somewhere,
+        filters = CfcFilters(
             format = CfcFormat.MARKDOWN,
             extensions = listOf("kt", "md"),
             includePatterns = listOf("src/", "docs/**/*.md"),
@@ -30,7 +35,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
             nameContains = "Test",
             contentContains = "TODO: fix",
             caseSensitive = true,
-            respectGitignore = false,
+            respectIgnoreFiles = false,
             maxFileSizeBytes = 512 * 1024,
             includeTree = false,
             includeHeader = false,
@@ -46,15 +51,15 @@ class UserInterfaceTest : BasePlatformTestCase() {
         }
     }
 
-    private fun form(initial: ToolWindowSettings) = ContextForm(project, testRootDisposable, initial) {}
+    private fun form(initial: ToolWindowSettings) = ContextForm(project, testRootDisposable, initial) { label("") }
 
     fun `test the form reads back what it was given, field by field`() {
         assertEquals(everythingSet, form(everythingSet).read())
-        assertEquals(ToolWindowSettings(), form(ToolWindowSettings()).read())
+        assertEquals(ToolWindowSettings(directory = somewhere), form(ToolWindowSettings(directory = somewhere)).read())
     }
 
     fun `test the form reads what is typed into it`() {
-        val form = form(ToolWindowSettings(filters = ContextFilters(extensions = listOf("kt"))))
+        val form = form(ToolWindowSettings(directory = somewhere, filters = CfcFilters(extensions = listOf("kt"))))
         val extensions = UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == "kt" }
 
         extensions.text = " rs, toml "
@@ -71,6 +76,31 @@ class UserInterfaceTest : BasePlatformTestCase() {
 
         maxFileSize.text = "2M"
         assertEquals(2L * 1024 * 1024, form.read()?.filters?.maxFileSizeBytes)
+    }
+
+    fun `test a directory has to be a path, and one that does not need a project directory where there is none`() {
+        val form = form(ToolWindowSettings(directory = somewhere))
+        val directory = UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == somewhere }
+
+        directory.text = "  $somewhere  "
+        assertEquals(somewhere, form.read()?.directory)
+
+        listOf("bad\u0000path", "relative/to/nothing", "").forEach { text ->
+            directory.text = text
+            assertNull(text, form.read())
+        }
+    }
+
+    fun `test a relative directory starts at the directory of the project, and no directory is that directory`() {
+        val project = Path.of("work", "project").toAbsolutePath()
+
+        assertEquals(project, ProjectDirectory.resolve(project, ""))
+        assertEquals(project, ProjectDirectory.resolve(project, "  "))
+        assertEquals(project.resolve("docs/guides"), ProjectDirectory.resolve(project, " docs/guides "))
+        assertEquals(project.resolveSibling("other"), ProjectDirectory.resolve(project, "../other"))
+        assertEquals(Path.of(somewhere), ProjectDirectory.resolve(project, somewhere))
+        assertNull(ProjectDirectory.resolve(null as Path?, "docs"))
+        assertNull(ProjectDirectory.resolve(project, "bad\u0000path"))
     }
 
     fun `test the tool window shows what the project remembers and has its four buttons and its table`() {
@@ -93,7 +123,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
         settings.customBinaryPath = "/opt/cfc"
         settings.defaultFormat = CfcFormat.XML
         settings.maxClipboardBytes = 3L * 1024 * 1024
-        settings.alwaysIgnore = listOf(".git/", "node_modules/")
+        settings.alwaysIgnore = listOf(".git", "node_modules/")
         val page = CfcConfigurable()
         try {
             val component = checkNotNull(page.createComponent())
@@ -108,7 +138,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
             assertEquals(16L * 1024, settings.maxClipboardBytes)
             assertEquals("/opt/cfc", settings.customBinaryPath)
             assertEquals(CfcFormat.XML, settings.defaultFormat)
-            assertEquals(listOf(".git/", "node_modules/"), settings.alwaysIgnore)
+            assertEquals(listOf(".git", "node_modules/"), settings.alwaysIgnore)
         } finally {
             page.disposeUIResources()
         }
