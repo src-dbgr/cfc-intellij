@@ -66,7 +66,10 @@ class LlmContextService(private val project: Project, private val coroutineScope
         } catch (_: CfcException) {
             null
         }
-        notifier.tooLargeForClipboard(limit, estimated, spec.filters.format) { file -> saveToFile(spec, file) }
+        // Narrowing down happens in the tool window: it is given the files of this request, unless it made the
+        // request itself and has them (and its filters) already.
+        val files = (spec.source as? ContextSource.Selection)?.files?.takeUnless { spec.fromToolWindow }
+        notifier.tooLargeForClipboard(limit, estimated, spec.filters.format, files) { file -> saveToFile(spec, file) }
     }
 
     /** Generates the document into [file]. A file has no size limit. */

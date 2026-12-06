@@ -13,5 +13,9 @@ sealed interface ContextSource {
     data class Directory(val directory: Path) : ContextSource
 }
 
-/** What the user asks for: a source and the filters. Resolved to a request when the run starts. */
-data class ContextSpec(val source: ContextSource, val filters: CfcFilters)
+/**
+ * What the user asks for: a source and the filters. Resolved to a request when the run starts.
+ *
+ * @param fromToolWindow whether the tool window asks, with what is set in it; else an action does, on a selection
+ */
+data class ContextSpec(val source: ContextSource, val filters: CfcFilters, val fromToolWindow: Boolean = false)

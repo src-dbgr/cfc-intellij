@@ -31,8 +31,9 @@ and which files were skipped, and why (binary, too large, unreadable).
 
 A document larger than the configured maximum (8 MiB by default) is not copied to the clipboard.
 The notification says about how large it would be and offers **Save to File Instead…** (a file
-has no limit), **Narrow in LLM Context** (the tool window opens with the selection of the Project
-view as its source, for filters) and **Configure…**. Sizes are shown in the units the settings are
+has no limit), **Narrow in LLM Context** (the tool window opens with exactly the
+files and folders of that document as its source, for filters; if the tool window asked for the
+document itself, it is shown as it is) and **Configure…**. Sizes are shown in the units the settings are
 typed in everywhere: `8M` in a field is 8 MiB in a message.
 
 ### In the tool window "LLM Context"

@@ -7,6 +7,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.util.messages.Topic
 import com.intellij.util.xmlb.XmlSerializerUtil
 import com.intellij.util.xmlb.annotations.Property
@@ -14,7 +15,17 @@ import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 
 /** Where the tool window takes a document from. */
-enum class ScopeMode { DIRECTORY, PROJECT_VIEW_SELECTION }
+enum class ScopeMode {
+    DIRECTORY,
+    PROJECT_VIEW_SELECTION,
+
+    /**
+     * The files that were handed to the tool window ([ToolWindowFilesListener]). They are those of a
+     * moment and are not remembered: a project that was left in this mode starts with the selection
+     * of the Project view.
+     */
+    GIVEN_FILES,
+}
 
 /** What the tool window is set to: where the document is taken from, and the filters. */
 data class ToolWindowSettings(
@@ -24,13 +35,16 @@ data class ToolWindowSettings(
     val filters: CfcFilters = CfcFilters(),
 )
 
-/** Hears that the settings of the tool window were changed by somebody other than the tool window. On the UI thread. */
-fun interface ToolWindowSettingsListener {
-    fun settingsChanged(settings: ToolWindowSettings)
+/**
+ * Hears that files were handed to the tool window to work on (a document of them was too large,
+ * and is to be narrowed down there). On the UI thread.
+ */
+fun interface ToolWindowFilesListener {
+    fun filesGiven(files: List<VirtualFile>)
 
     companion object {
         @Topic.ProjectLevel
-        val TOPIC: Topic<ToolWindowSettingsListener> = Topic.create("cfc tool window settings", ToolWindowSettingsListener::class.java)
+        val TOPIC: Topic<ToolWindowFilesListener> = Topic.create("cfc tool window files", ToolWindowFilesListener::class.java)
     }
 }
 
@@ -112,19 +126,11 @@ class CfcProjectSettings : PersistentStateComponent<CfcProjectSettings.State> {
         XmlSerializerUtil.copyBean(state, this.state)
     }
 
-    /**
-     * Sets what the tool window is set to from outside of it, and tells it so ([ToolWindowSettingsListener]):
-     * the form of an open tool window then shows the new settings.
-     */
-    fun showInToolWindow(project: Project, change: (ToolWindowSettings) -> ToolWindowSettings) {
-        toolWindow = change(toolWindow)
-        project.messageBus.syncPublisher(ToolWindowSettingsListener.TOPIC).settingsChanged(toolWindow)
-    }
-
     var toolWindow: ToolWindowSettings
         get() = with(state) {
             if (remembered) {
-                ToolWindowSettings(scopeMode, directory, filters.toFilters())
+                // Files that were given are those of the session that got them.
+                ToolWindowSettings(scopeMode.takeUnless { it == ScopeMode.GIVEN_FILES } ?: ScopeMode.PROJECT_VIEW_SELECTION, directory, filters.toFilters())
             } else {
                 ToolWindowSettings(filters = CfcSettings.getInstance().defaultFilters())
             }
