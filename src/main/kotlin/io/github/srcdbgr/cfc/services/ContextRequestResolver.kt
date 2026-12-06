@@ -2,9 +2,12 @@ package io.github.srcdbgr.cfc.services
 
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VirtualFile
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.context.ContextRequest
 import io.github.srcdbgr.cfc.context.ContextScopes
+import io.github.srcdbgr.cfc.context.ProjectPlaces
 import io.github.srcdbgr.cfc.context.ScopeResolution
 import io.github.srcdbgr.cfc.context.SelectedItem
 import io.github.srcdbgr.cfc.settings.CfcSettings
@@ -25,17 +28,27 @@ sealed interface RequestResolution {
 
 /**
  * Turns what the user asks for into a request for the generator: the virtual files become paths
- * (in a read action), the root is chosen (which looks for the repository on disk, off the UI
- * thread), and the patterns of the settings that are always ignored are added.
+ * (in a read action), the root is chosen for the cfc in use (which looks for the repository on
+ * disk, off the UI thread), and the patterns of the settings that are always ignored are added.
  */
-class ContextRequestResolver(private val project: Project, private val scopes: ContextScopes = ContextScopes()) {
+class ContextRequestResolver(
+    private val project: Project,
+    private val capabilities: suspend () -> CfcCapabilities,
+    private val scopes: ContextScopes = ContextScopes(),
+) {
+    /** @throws io.github.srcdbgr.cfc.client.model.CfcBinaryException if there is no usable cfc to ask what it does with ignore files */
     suspend fun resolve(spec: ContextSpec): RequestResolution {
+        // Which root is right depends on whether the cfc in use reads the ignore files above its root.
+        val ignoreFilesAbove = capabilities().ignoreFilesAbove
         val resolution = when (val source = spec.source) {
-            is ContextSource.Directory -> withContext(Dispatchers.IO) { ScopeResolution.Resolved(scopes.ofDirectory(source.directory)) }
+            is ContextSource.Directory ->
+                withContext(Dispatchers.IO) { ScopeResolution.Resolved(scopes.ofDirectory(source.directory, ignoreFilesAbove)) }
             is ContextSource.Selection -> {
-                val items = readAction { source.files.mapNotNull(::selectedItem) }
-                val projectDirectory = ProjectDirectory.of(project)
-                withContext(Dispatchers.IO) { scopes.ofSelection(items, projectDirectory) }
+                val (items, places) = readAction {
+                    val contentRoots = ProjectRootManager.getInstance(project).contentRoots.mapNotNull(LocalFiles::pathOf)
+                    source.files.mapNotNull(::selectedItem) to ProjectPlaces(ProjectDirectory.of(project), contentRoots)
+                }
+                withContext(Dispatchers.IO) { scopes.ofSelection(items, places, ignoreFilesAbove) }
             }
         }
         return when (resolution) {
