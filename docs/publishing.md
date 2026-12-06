@@ -12,7 +12,9 @@ four environment variables, and the release workflow gets them from the secrets 
 | `PUBLISH_TOKEN`        | a token of JetBrains Marketplace (only for publishing)            |
 
 Without `CERTIFICATE_CHAIN` the task `signPlugin` is skipped, so `./gradlew build` works on every
-machine. The release workflow refuses to run without all four.
+machine. Publishing is stricter: `publishPlugin` refuses, in the build itself, unless all four are
+set (an empty one counts as missing), and the only file it uploads is the signed one. So nothing
+is published unsigned, from a workflow or from a shell.
 
 ## 1. The signing key and the certificate (once)
 
@@ -28,7 +30,11 @@ openssl genpkey -aes-256-cbc -algorithm RSA -out private_encrypted.pem -pkeyopt 
 
 # A self-signed certificate for that key. You are asked for the password again, and for the
 # fields of the certificate; "Common Name" is the name that matters (src-dbgr), the rest may stay empty.
-openssl req -key private_encrypted.pem -new -x509 -days 365 -out chain.crt
+# The certificate is valid for ten years (-days 3650).
+openssl req -key private_encrypted.pem -new -x509 -days 3650 -out chain.crt
+
+# When it runs out (the date is in the last line):
+openssl x509 -in chain.crt -noout -subject -enddate
 ```
 
 These are the commands of the
@@ -38,10 +44,11 @@ private.pem`), which with a current OpenSSL writes the key **without** its encry
 is not needed (the build signs with the encrypted key and its password), so it is not made here.
 If you made it, delete it.
 
-`-days 365` is what the JetBrains documentation uses; a longer validity (`-days 3650`) spares you
-the renewal. When a certificate has run out, make a new one with the second command, for the same
-key, and replace the secret `CERTIFICATE_CHAIN`. (What the Marketplace does with a certificate
-that has run out is not said in that documentation.)
+The JetBrains documentation uses `-days 365`; `-days 3650` is used here so that the certificate
+does not run out after a year, in the middle of the plugin's life. When it has run out, make a new
+one with the `openssl req` command above, for the same key, and replace the secret
+`CERTIFICATE_CHAIN`. (What the Marketplace does with a certificate that has run out is not said in
+that documentation.)
 
 **Keep `private_encrypted.pem`, `chain.crt` and the password safe**: in a password manager, not
 in a cloud folder in plain sight and never in a repository. With the key and its password anybody
@@ -122,11 +129,26 @@ The key and the certificate are stored as the files are, with their line ends. (
 Base64-encoded into one line signs as well, but `verifyPluginSignature` cannot read a certificate
 in that form, and the release workflow runs it.)
 
+The repository secrets are enough for a release. Section 6 says how to move them to a place that
+only a release tag reaches.
+
 ## 5. A release, from then on
 
-1. Set `pluginVersion` in `gradle.properties` (semantic versioning). A version with a pre-release
-   part, `0.2.0-beta.1`, is published to the Marketplace channel of that name (`beta`), which only
-   those get who added the channel to their IDE; every other version goes to the stable channel.
+1. Set `pluginVersion` in `gradle.properties`. There are three spellings, and the build refuses
+   every other (`./gradlew releaseChannel` prints the channel of the version, or says why not):
+
+   | Version        | Marketplace channel | GitHub release |
+   | -------------- | ------------------- | -------------- |
+   | `0.2.0`        | Stable (`default`)  | release        |
+   | `0.2.0-beta.1` | `beta`              | pre-release    |
+   | `0.2.0-rc.1`   | `beta`              | pre-release    |
+
+   There is one channel for pre-releases, `beta`, and release candidates go to it as well: who
+   wants pre-releases adds one address to the IDE
+   (`https://plugins.jetbrains.com/plugins/beta/list`, under Settings, Plugins, the gear, Manage
+   Plugin Repositories) and gets betas and release candidates in their order. A channel comes
+   about on the Marketplace by the first upload to its name, which is why `-rc1`, `-alpha.1`,
+   `-SNAPSHOT` and any other spelling are refused and do not make a channel of their own.
 2. Write what changed under "Unreleased" in `CHANGELOG.md`, then `./gradlew patchChangelog`, which
    makes it the section of the version. It becomes the change notes of the listing and of the
    GitHub release.
@@ -138,14 +160,74 @@ in that form, and the release workflow runs it.)
    git push origin v0.2.0
    ```
 
-The workflow `.github/workflows/release.yml` then checks that the tag is the version, builds,
-tests and verifies, signs the zip and checks the signature, publishes it on the Marketplace, and
-creates a GitHub release with the signed zip and the change notes. An update of a listed plugin is
-checked by JetBrains as well, which is usually quick.
+The workflow `.github/workflows/release.yml` then runs three jobs:
 
-If the workflow stops before "Publish", nothing was published: fix it, delete the tag
-(`git push origin :v0.2.0`, `git tag -d v0.2.0`) and tag again. If it stops after, the version is
-on the Marketplace and cannot be uploaded a second time: release the fix as the next version.
+1. **Build, test and verify**, without any secret: it checks that the tagged commit is on `main`,
+   that the tag is the version and that the version is spelled as above, takes the change notes,
+   builds, tests, runs the Plugin Verifier, and passes the zip on.
+2. **Sign and publish**, from a clean checkout and with the four secrets: it signs that very zip,
+   checks the signature, and publishes it on the Marketplace. It builds nothing and runs no test,
+   so what is published is the file that was tested and verified.
+3. **GitHub release**: the signed zip and the change notes, marked as a pre-release for a beta or
+   a release candidate.
+
+An update of a listed plugin is checked by JetBrains as well, which is usually quick.
+
+If the workflow stops before the step "Publish on JetBrains Marketplace", nothing was published:
+fix it, delete the tag (`git push origin :v0.2.0`, `git tag -d v0.2.0`) and tag again. If it stops
+after, the version is on the Marketplace and cannot be uploaded a second time: release the fix as
+the next version.
+
+## 6. Optional: only a release tag reaches the secrets
+
+As set up so far, the four secrets are repository secrets: every workflow of the repository can
+use them, and a tag `v*` on any commit starts the release workflow as that commit has it. For a
+repository with one maintainer that is a small risk. It can be closed with two settings, which
+are yours to make; nothing in the repository has to change, because the job "Sign and publish"
+already runs in an environment named `release`. (GitHub creates that environment by itself, empty
+and without rules, at the first release if it is not there. Until it holds secrets of its own, the
+job uses the repository secrets.)
+
+**The environment.** On GitHub: the repository, **Settings**, **Environments**.
+
+1. Open `release`, or **New environment** with the name `release` and **Configure environment**.
+2. **Deployment branches and tags**: choose **Selected branches and tags**, then **Add deployment
+   branch or tag rule**, ref type **Tag**, name pattern `v*`. Now only a workflow run for a tag
+   `v*` gets the secrets of this environment.
+3. Optionally **Required reviewers**, with yourself: the job then waits until you approve it on
+   the page of the workflow run, after the build job has passed and before anything is signed.
+4. Put the four secrets into the environment (**Add environment secret**, or with the GitHub CLI):
+
+   ```sh
+   cd /path/to/cfc-intellij
+   gh secret set CERTIFICATE_CHAIN --env release < ~/cfc-intellij-signing/chain.crt
+   gh secret set PRIVATE_KEY --env release < ~/cfc-intellij-signing/private_encrypted.pem
+   gh secret set PRIVATE_KEY_PASSWORD --env release      # asks for the value
+   gh secret set PUBLISH_TOKEN --env release             # the same
+   gh secret list --env release
+   ```
+
+5. Delete the repository secrets, so that the environment is the only place that has them:
+
+   ```sh
+   for name in CERTIFICATE_CHAIN PRIVATE_KEY PRIVATE_KEY_PASSWORD PUBLISH_TOKEN; do gh secret delete "$name"; done
+   gh secret list                                        # empty
+   ```
+
+**The tags.** On GitHub: the repository, **Settings**, **Rules**, **Rulesets**, **New ruleset**,
+**New tag ruleset**.
+
+1. Name it (`release tags`) and set **Enforcement status** to **Active**.
+2. **Bypass list**: add the role **Repository admin**. That is you; without it nobody could make a
+   release tag any more.
+3. **Target tags**: **Add target**, **Include by pattern**, `v*`.
+4. Rules: **Restrict creations**, **Restrict updates** and **Restrict deletions**.
+
+Now only an administrator can create, move or delete a tag `v*`. A ruleset cannot say that such a
+tag has to be on `main`; that is what the first step of the workflow checks, and with the ruleset
+in place only an administrator could push a tag whose workflow checks otherwise.
+
+(The names of these settings are GitHub's at the time of writing.)
 
 To bundle another `cfc`, see the README ("How `cfc` is bundled and verified"): it is a change of
 `gradle/cfc-binaries.properties` and a release like any other.
