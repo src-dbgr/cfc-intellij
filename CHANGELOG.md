@@ -6,6 +6,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
 ### Added
 
 - **Copy as LLM Context** (Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z) and **Save LLM Context As…** for any
@@ -23,3 +25,6 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
   are always ignored.
 - Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
   against the checksums of its release.
+
+[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/src-dbgr/cfc-intellij/commits/v0.1.0
