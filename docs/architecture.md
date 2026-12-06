@@ -61,12 +61,22 @@ Two places invert a dependency instead of pointing upwards:
 
 ### The root of a run
 
-`cfc` reads ignore files from its root downwards. `ContextScopes` therefore roots a run at the
-**root of the repository** the selection lies in: the nearest directory upwards that holds a
-`.git` entry (a directory in a clone, a file in a work tree or a submodule). That is the
-repository as git sees it, independent of which version control plugins the IDE has, and it is
-exactly where the ignore files of a project begin. A project opened at `repo/backend` is thus
-scanned from `repo`, restricted to `backend`, and `repo/.gitignore` applies. Outside of any
+`ContextScopes` roots a run at the **root of the repository** the selection lies in: the nearest
+directory upwards that holds a `.git` entry (a directory in a clone, a file in a work tree or a
+submodule). That is the repository as git sees it, independent of which version control plugins
+the IDE has, and it is where `cfc` itself finds the repository. A project opened at `repo/backend`
+is thus run from `repo`, restricted to `backend`. There are two reasons, and one of them does not
+depend on the version of `cfc`:
+
+- **One document per selection.** The paths in a document begin with the name of the root, and a
+  selection may reach beyond the folder that is open. Rooted at the repository, the same files
+  give the same document, whichever folder of the repository the IDE has open.
+- **The ignore files, with every `cfc`.** `cfc` 0.6.0 reads ignore files from its root downwards
+  only, so from `repo/backend` it would embed what `repo/.gitignore` names. Later versions read
+  the ignore files of the directories above the root as well, up to the repository; for them the
+  rule changes nothing about what is ignored. The plugin bundles 0.6.0 and accepts any `cfc` with
+  the required features, so it cannot rely on the newer behaviour.
+ Outside of any
 repository the root is the project directory, then the selected directory, then the directory of
 the selected files. The disk is read for this off the UI thread.
 
@@ -82,20 +92,27 @@ The selection is never arguments: it is written NUL-terminated to standard input
 (`--files-from=- --null`), so a selection of any size and with any file name fits. Options with a
 value are written `--name=value`, and the root follows `--`.
 
-Two abilities decide how a selection is run; both are announced for a coming `cfc` release, and
-`ContextGenerator` uses each when the verified binary names it in its `features`:
+Two abilities that came after `cfc` 0.6.0 decide how a selection is run. `ContextGenerator` uses
+each when the verified binary names it in its `features`:
 
-| Ability (`features`)     | With it                                               | Without it (the fallback)                          |
+| Ability (`features`)     | With it                                               | Without it (the fallback, as with 0.6.0)           |
 | ------------------------ | ----------------------------------------------------- | -------------------------------------------------- |
-| `directories_in_files`   | Selected folders are named in the list like files.    | A `plan` of the root with the same filters lists what would be embedded (ignore files respected); the plugin keeps the files with a block in the document that lie below a selected folder, and names those. It decides nothing about a file but that. |
-| `tree_selection`         | `--tree-selection`: the tree shows the selection.     | A selection gets `--no-tree`: the tree of `cfc` is the tree of its root, and one small file would carry the listing of a repository. |
+| `directories_in_files`   | Selected folders are named in the list like files, in one run. A folder stands for the files the scan lists below it; one the scan does not list comes back with the skip reason `ignored`. | A `plan` of the root with the same filters lists what would be embedded (ignore files respected); the plugin keeps the files with a block in the document that lie below a selected folder, and names those. It decides nothing about a file but that. |
+| `tree_selection`         | `--tree=selection`: the tree shows the files of the document and the folders that lead to them. | A selection gets `--no-tree`: the tree of `cfc` is then the tree of its root, and one small file would carry the listing of a repository. |
 
-The feature names and the option name are the announced ones and are kept in two places
-(`CfcCapabilities`, `CfcArguments`) to be confirmed when that release is bundled.
+With both, a run of a selection names its files and does not show the project, which is the case
+`cfc` does not walk the project for. `--tree` and `--no-tree` exclude each other; `CfcArguments`
+writes one of them at most, and never the default scope, which a `cfc` from before the option
+does not know.
 
 A document without the content of any file is not produced (`NothingToEmbedException`): a copy
 checks the result before it touches the clipboard, a save asks `cfc plan` first unless it already
-knows, so an earlier file is not replaced by an empty document.
+knows, so an earlier file is not replaced by an empty document. The exception carries the selected
+folders that stand for no file (those `cfc` reports as `ignored`, or, in the fallback, those
+without a file in the plan), and the notification names them.
+
+The pattern `.git` that is always ignored by default belongs to the fallback as well: 0.6.0 lists
+`.git`, later versions never do.
 
 ### Bounded memory
 
@@ -210,5 +227,5 @@ settings.
 | Kind        | What                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------ |
 | Unit        | Arguments from options; JSON and progress parsing of outputs captured from a real `cfc` (`src/test/fixtures/capture.sh` regenerates them), as a stream with filters and limits, plus what a later `cfc` may add; binary resolution per OS and architecture; the executor, verifier and cache against a fake process; roots and scopes; the use cases with and without each ability of `cfc`; the layering; the message bundle. |
-| Integration | The client against the bundled `cfc` on a temporary project: plan, concat, a selection on standard input, a project below the root of its repository, one file without the tree of its root, an ignored folder, too large, usage and other errors, a program that writes without end, cancellation (no temporary file left; on Unix, not by killing). |
+| Integration | The client against a real `cfc` (the bundled one, or the one `CFC_TEST_BINARY` names: a build with the later abilities runs the tests of that branch, which are skipped otherwise) on a temporary project: plan, concat, a selection on standard input, a project below the root of its repository, one file without the tree of its root, an ignored folder, too large, usage and other errors, a program that writes without end, cancellation (no temporary file left; on Unix, not by killing). |
 | Platform    | In a light IDE, with the plugin loaded from a sandbox laid out as an installation: the registrations of `plugin.xml`, when the actions are enabled, the settings and their persistence, the form and the settings page, and the service from a selection to the clipboard and the notifications (several roots, nothing to embed, one run at a time), with the bundled `cfc` found beside the plugin's jar. |
