@@ -69,8 +69,8 @@ Two places invert a dependency instead of pointing upwards:
 
 The root decides what `cfc` scans, what the paths of a document begin with, and, for a `cfc` that
 reads ignore files from its root downwards only, which ignore files apply. `ContextScopes` chooses
-it per selected item, from three things: the place of the project that holds the item (its
-directory, else a content root), the repository that holds it (the nearest directory upwards with
+it per selected item, from three things: the place of the project that holds the item (the
+outermost of its directory and its content roots that does), the repository that holds it (the nearest directory upwards with
 a `.git` entry: a directory in a clone, a file in a work tree or a submodule; found on disk, off
 the UI thread, independent of the IDE's version control plugins), and what the `cfc` in use says
 about ignore files (`CfcCapabilities.ignoreFilesAbove`).
@@ -91,7 +91,9 @@ about ignore files (`CfcCapabilities.ignoreFilesAbove`).
   from its root and restrict the run to what was selected.
 - **The upper bound.** A repository that is, or holds, the user's home directory is never taken,
   with either kind of `cfc` and also for items outside of the project (`ContextScopes` is given the
-  home directory; the tests give it another one). Dotfiles kept in git make the home directory a
+  home directory; the tests give it another one). The two are compared as the directories they
+  are, links resolved: a home directory may lie behind a link, and the project may have been opened
+  by the other name. Dotfiles kept in git make the home directory a
   repository; a run from there would walk the whole of it, on macOS with prompts for access to
   Documents and Desktop, for a project somewhere inside. The root is then the project place. The
   trade-off: with 0.6.0 the ignore files above the project do not apply in that setup. It is the
@@ -177,6 +179,10 @@ The platform's current guidance for 2024.1 and later is coroutines; `Task.Backgr
   `Dispatchers.IO`, the answer is parsed on a background thread, the virtual file system is read in
   `readAction { }`, the clipboard and the form are touched on `Dispatchers.EDT`. The actions update
   on a background thread (`ActionUpdateThread.BGT`).
+- **Everything that takes time is inside the task**, where it shows and can be cancelled: also
+  resolving a request, which asks the executable what it can do the first time (a custom one may
+  be slow to answer). The answer is asked for once and travels with the request
+  (`ContextRequest.capabilities`): the root was chosen for that `cfc`, and the run is made for it.
 - **One run at a time per project.** The service takes the turn on the caller's thread before it
   launches anything; a request while a run is under way is refused with a notification.
 

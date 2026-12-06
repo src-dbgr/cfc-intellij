@@ -63,8 +63,8 @@ so that the ignore files of your repository always apply and nothing outside you
 scanned without need. What that takes depends on the `cfc` in use:
 
 - **A `cfc` that applies the ignore files above its root** (it says so: `ignore_files_above`;
-  versions after 0.6.0). **The root is the project**: the directory of the project that holds the
-  selection (or, for files outside of it, the content root that does). Nothing outside the project
+  versions after 0.6.0). **The root is the project**: the directory of the project, or the content
+  root, that holds the selection (the outermost of them, if one lies in another). Nothing outside the project
   is scanned, the paths begin with the name of the project, and what `repo/.gitignore` names is
   left out also when the project is `repo/backend`, because `cfc` reads the ignore files up to the
   root of the repository itself. A repository *inside* the project (a nested clone) is a root of
