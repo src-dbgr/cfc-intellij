@@ -8,6 +8,7 @@ import com.intellij.execution.process.ProcessListener
 import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.io.BaseOutputReader
 import io.github.srcdbgr.cfc.client.args.CfcInvocation
 import io.github.srcdbgr.cfc.client.model.CfcExitCodes
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,26 +32,29 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Runs cfc with the process API of the IntelliJ Platform.
  *
- * [KillableProcessHandler] is what makes a cancellation graceful where the platform can: it
- * interrupts the process (SIGINT on Unix; on Windows Ctrl-C, if the platform can deliver one to the
- * process, else it ends the process outright), which cfc answers by ending its run, removing its
- * temporary file and exiting with 130. A process that does not end within [gracePeriod] is killed.
- * If a process that was made to end did not exit with 130, the observer is told.
+ * **Ending a process** (the caller was cancelled, or the output is not what was expected) asks it
+ * to end the way cfc cancels cleanly, waits [gracePeriod], kills it, and waits [killPeriod]; no
+ * wait is without a limit. cfc answers the request by ending its run, removing its temporary file
+ * and exiting with 130; if a process that was made to end exited in another way, the observer is
+ * told. The request is made without touching the standard input of the process (see [stop]):
  *
- * Standard output is not collected: the handler reads it, and what it reads goes through a bounded
- * pipe ([ChunkPipe]) to whoever knows what it holds, as a stream. (It is the handler that reads,
- * not this class: the handler closes the streams of a process when it has ended.)
+ * - on Unix it is SIGTERM, sent to the process itself (and to what it started, if anything);
+ * - on Windows it is what [KillableProcessHandler] can do: Ctrl-C if the platform can deliver one
+ *   to the process, else the process is ended outright.
+ *
+ * **Standard output** is not collected: the handler reads it, and what it reads goes through a
+ * bounded pipe ([ChunkPipe]) to whoever knows what it holds, as a stream. (It is the handler that
+ * reads, not this class: the handler closes the streams of a process when it has ended.)
+ *
+ * **A cancellation that comes as cfc finishes** is still a cancellation for the caller: a coroutine
+ * that was cancelled cannot be handed a result (returning one from here would be turned into the
+ * `CancellationException` again where the caller resumes). What cfc completed stays completed: a
+ * process that exited with 0 has written its whole output file, and nothing is removed.
  */
 class PlatformProcessRunner(
     private val gracePeriod: Duration = 10.seconds,
     private val killPeriod: Duration = 5.seconds,
 ) : CfcProcessRunner {
-    /**
-     * The blocking reads and writes of the pipes. They are no children of a caller: a caller is not
-     * to wait for a pipe of a process that cannot be ended. They end when the process does.
-     */
-    private val pipes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override suspend fun <T> run(
         executable: Path,
         invocation: CfcInvocation,
@@ -71,6 +76,10 @@ class PlatformProcessRunner(
         handler.addProcessListener(watcher)
         handler.startNotify()
 
+        // The blocking reads and writes of the pipes of this run. They are no children of the caller, which is
+        // not to wait for a pipe of a process that cannot be ended; they end when the process does, and the
+        // scope ends with the run.
+        val pipes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val output = CompletableDeferred<Result<T>>()
         pipes.launch { feedStdin(handler, invocation.stdin) }
         pipes.launch {
@@ -80,12 +89,17 @@ class PlatformProcessRunner(
         }
         try {
             val read = output.await()
-            // Output that is not what was expected: nobody is going to read the rest, so the process is not let run on.
-            if (read.isFailure) stop(handler, watcher, observer)
-            ProcessResult(watcher.exitCode.await(), read, watcher.stderr())
+            // Output that is not what was expected: nobody is going to read the rest, so the process is not let run
+            // on. And a process whose output was read is given a moment to end, not for ever.
+            val exitCode = (if (read.isSuccess) withTimeoutOrNull(gracePeriod) { watcher.exitCode.await() } else null)
+                ?: stop(handler, watcher, stdout, observer)
+                ?: throw CfcProtocolException("$executable did not end, also not after it was killed")
+            ProcessResult(exitCode, read, watcher.stderr())
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { stop(handler, watcher, observer) }
+            withContext(NonCancellable) { stop(handler, watcher, stdout, observer) }
             throw e
+        } finally {
+            pipes.cancel()
         }
     }
 
@@ -103,17 +117,28 @@ class PlatformProcessRunner(
         }
     }
 
-    /** Ends the process: asks it to, waits, kills it if it does not, and tells the observer if it could not tidy up. */
-    private suspend fun stop(handler: CfcProcessHandler, watcher: ProcessWatcher, observer: ProcessObserver) {
-        val pid = handler.process.pid()
-        try {
-            handler.processInput.close() // a write of the selection that is still under way ends
-        } catch (_: IOException) {
-            // Closed already.
-        }
-        handler.destroyProcess() // graceful where the platform can: an interrupt
+    /**
+     * Ends the process: asks it to, waits, kills it if it does not, and tells the observer if it
+     * could not tidy up.
+     *
+     * Nothing here touches the standard input of the process. A write of the selection may be
+     * blocked in it (a process that does not read), and closing or flushing a stream waits for the
+     * lock that write holds: the request to end would never be made. So the stream is left to its
+     * writer, which fails and ends as soon as the process is gone, and the process is signalled
+     * directly. (`ProcessHandler.destroyProcess` flushes the stream first, which is why it is not
+     * used.)
+     *
+     * @return the exit code, or `null` if the process did not end even after it was killed
+     */
+    private suspend fun stop(handler: CfcProcessHandler, watcher: ProcessWatcher, stdout: ChunkPipe, observer: ProcessObserver): Int? {
+        val process = handler.process
+        val pid = process.pid()
+        stdout.discard() // whatever it still writes is not waited for by anybody
+        handler.askToEnd()
         val exitCode = withTimeoutOrNull(gracePeriod) { watcher.exitCode.await() } ?: run {
-            handler.killProcess()
+            // With its descendants: what a wrapper script started holds the pipes of the process open.
+            process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly)
+            process.toHandle().destroyForcibly()
             withTimeoutOrNull(killPeriod) { watcher.exitCode.await() }
         }
         when (exitCode) {
@@ -122,11 +147,29 @@ class PlatformProcessRunner(
             CfcExitCodes.CANCELLED, CfcExitCodes.SUCCESS -> Unit
             else -> observer.onKilled(pid)
         }
+        return exitCode
     }
 
     private class CfcProcessHandler(commandLine: GeneralCommandLine) : KillableProcessHandler(commandLine) {
         init {
             setShouldKillProcessSoftly(true)
+        }
+
+        /**
+         * Asks the process to end, without waiting and without its standard input (see [stop]).
+         *
+         * On Unix the JDK sends SIGTERM to the process, which cfc answers as it answers an interrupt.
+         * On Windows the JDK could only end the process outright, so the handler is asked: it sends
+         * Ctrl-C if the platform can deliver one, and ends the process if it cannot.
+         */
+        fun askToEnd() {
+            if (SystemInfo.isWindows) {
+                doDestroyProcess()
+            } else {
+                // cfc starts no process; a script that stands in for it may, and a shell does not pass the signal on.
+                process.toHandle().descendants().forEach(ProcessHandle::destroy)
+                process.toHandle().destroy()
+            }
         }
 
         // cfc writes its progress now and then, and its result once: block on the pipes instead of polling them.
