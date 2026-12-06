@@ -23,6 +23,10 @@ import java.nio.file.Path
 /**
  * Tells the user what a run did or why it did not: the notifications of the plugin. What an action
  * of a notification asks the user for goes through [prompts].
+ *
+ * A notification is small: a title of some thirty characters, and a body of two lines before it
+ * is cut off. So every text here says the essence first and names at most a few things ([listed]);
+ * what needs more room is an action, or in the README.
  */
 class CfcNotifier(private val project: Project, private val prompts: UserPrompts) {
 
@@ -31,8 +35,9 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     }
 
     fun saved(result: ConcatResult, file: Path) {
-        val title = CfcBundle.message("notification.saved.title", StringUtil.escapeXmlEntities(file.fileName.toString()))
-        val notification = create(title, summary(result), NotificationType.INFORMATION)
+        // The name of the file is in the body: a title is cut off after some thirty characters.
+        val text = CfcBundle.message("notification.saved.text", StringUtil.escapeXmlEntities(file.fileName.toString()), summary(result))
+        val notification = create(CfcBundle.message("notification.saved.title"), text, NotificationType.INFORMATION)
         notification.addAction(
             NotificationAction.createSimple(CfcBundle.message("notification.action.open")) {
                 LocalFileSystem.getInstance().findFileByNioFile(file)?.let { OpenFileDescriptor(project, it).navigate(true) }
@@ -52,8 +57,8 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
 
     /** The selection has no root of its own; [roots] are the roots its parts belong to. */
     fun severalRoots(roots: List<Path>) {
-        val listed = roots.take(MAX_LISTED).joinToString("") { "<br>&nbsp;&nbsp;" + StringUtil.escapeXmlEntities(it.toString()) }
-        warn(CfcBundle.message("notification.several.roots.title"), CfcBundle.message("notification.several.roots.text") + listed)
+        val named = listed(roots.map { Presentation.path(it.toString()) })
+        warn(CfcBundle.message("notification.several.roots.title"), CfcBundle.message("notification.several.roots.text", named))
     }
 
     /**
@@ -65,18 +70,12 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     fun nothingToEmbed(emptyDirectories: List<String>, ignoreFilesAbove: List<String>) {
         val text = buildString {
             append(CfcBundle.message("notification.nothing.to.embed.text"))
-            if (ignoreFilesAbove.isNotEmpty()) {
-                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.ignore.files"))
-                ignoreFilesAbove.take(MAX_LISTED).forEach { append("<br>&nbsp;&nbsp;").append(StringUtil.escapeXmlEntities(it)) }
-                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.ignore.files.hint"))
-            }
-            if (emptyDirectories.isNotEmpty()) {
-                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.folders"))
-                emptyDirectories.take(MAX_LISTED).forEach { append("<br>&nbsp;&nbsp;").append(StringUtil.escapeXmlEntities(it)) }
-                if (emptyDirectories.size > MAX_LISTED) {
-                    append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", emptyDirectories.size - MAX_LISTED))
-                }
-                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.hint"))
+            // The one reason cfc gives, in a line: the ignore file that hides everything, else the folders that are ignored.
+            when {
+                ignoreFilesAbove.isNotEmpty() ->
+                    append("<br>").append(CfcBundle.message("notification.nothing.to.embed.ignore.files", listed(ignoreFilesAbove.map(Presentation::path))))
+                emptyDirectories.isNotEmpty() ->
+                    append("<br>").append(CfcBundle.message("notification.nothing.to.embed.folders", listed(emptyDirectories)))
             }
         }
         warn(CfcBundle.message("notification.nothing.to.embed.title"), text)
@@ -124,6 +123,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         notification.notify(project)
     }
 
+    /** What a document holds, in one line, and in a second what was skipped and what cfc warned of. */
     @Nls
     private fun summary(result: ConcatResult): String = buildString {
         append(CfcBundle.message("notification.summary.files", result.embeddedCount))
@@ -131,18 +131,22 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         result.tokens?.let { append(SEPARATOR).append(CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding)) }
 
         if (result.skippedCount > 0) {
-            append("<br>").append(CfcBundle.message("notification.summary.skipped", result.skippedCount))
-            val named = result.skippedFiles.take(MAX_LISTED)
-            named.forEach { file ->
-                append("<br>&nbsp;&nbsp;")
-                append(StringUtil.escapeXmlEntities(file.displayPath))
-                file.skipped?.let { append(" (").append(StringUtil.escapeXmlEntities(Presentation.skipReason(it))).append(')') }
-            }
-            if (result.skippedCount > named.size) {
-                append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", result.skippedCount - named.size))
-            }
+            val named = result.skippedFiles.map { file -> file.displayPath.substringAfterLast('/') + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }
+            append("<br>").append(CfcBundle.message("notification.summary.skipped", result.skippedCount, listed(named, result.skippedCount)))
         }
         result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(Presentation.warning(it))) }
+    }
+
+    /**
+     * The first few of [names], and how many more there are: `a, b, +3 more`.
+     *
+     * @param total how many there are in all, if [names] does not hold every one of them
+     */
+    @Nls
+    private fun listed(names: List<String>, total: Int = names.size): String {
+        val shown = names.take(MAX_LISTED).map(StringUtil::escapeXmlEntities)
+        val more = total - shown.size
+        return (shown + listOfNotNull(CfcBundle.message("notification.summary.more", more).takeIf { more > 0 })).joinToString(", ")
     }
 
     private fun settingsAction(): NotificationAction =
@@ -161,6 +165,6 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
 
     private companion object {
         const val SEPARATOR = " · "
-        const val MAX_LISTED = 5
+        const val MAX_LISTED = 2
     }
 }

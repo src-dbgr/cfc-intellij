@@ -1,6 +1,7 @@
 package io.github.srcdbgr.cfc.presentation
 
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.io.FileUtil
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
@@ -61,7 +62,30 @@ object Presentation {
         SkipReason.OTHER -> skipped.wireReason
     }
 
-    /** `In document`, or why not. */
+    /** Why the content of a file is not in the document, in a word or two: for a list or a narrow column. */
+    @Nls
+    fun skipReasonShort(skipped: Skipped): String = when (skipped.reason) {
+        SkipReason.BINARY -> CfcBundle.message("skip.short.binary")
+        SkipReason.TOO_LARGE -> CfcBundle.message("skip.short.too.large")
+        SkipReason.UNREADABLE -> CfcBundle.message("skip.short.unreadable")
+        SkipReason.DIRECTORY -> CfcBundle.message("skip.short.directory")
+        SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.short.link.out.of.project")
+        SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.short.special.file")
+        SkipReason.VCS_METADATA -> CfcBundle.message("skip.short.vcs.metadata")
+        SkipReason.IGNORED -> CfcBundle.message("skip.short.ignored")
+        SkipReason.OTHER -> skipped.wireReason
+    }
+
+    /** `embedded`, or `skipped:` and why, in a word or two. */
+    @Nls
+    fun statusShort(file: FileEntry): String =
+        file.skipped?.let { CfcBundle.message("status.skipped.short", skipReasonShort(it)) } ?: CfcBundle.message("status.embedded")
+
+    /** A path as a person names it: below the home directory, from `~`. */
+    @NlsSafe
+    fun path(path: String): String = FileUtil.getLocationRelativeToUserHome(path)
+
+    /** `In document`, or why not, in full. */
     @Nls
     fun status(file: FileEntry): String {
         val skipped = file.skipped ?: return CfcBundle.message("status.in.document")
@@ -71,8 +95,8 @@ object Presentation {
     /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
     @Nls
     fun warning(warning: CfcWarning): String = when (warning.kind) {
-        WarningKind.IGNORED_FROM_ABOVE -> warning.path?.let { CfcBundle.message("warning.ignored.from.above", it) } ?: warning.message
-        WarningKind.OUTPUT_IN_PROJECT -> warning.path?.let { CfcBundle.message("warning.output.in.project", it) } ?: warning.message
+        WarningKind.IGNORED_FROM_ABOVE -> warning.path?.let { CfcBundle.message("warning.ignored.from.above", path(it)) } ?: warning.message
+        WarningKind.OUTPUT_IN_PROJECT -> warning.path?.let { CfcBundle.message("warning.output.in.project", path(it)) } ?: warning.message
         WarningKind.OTHER -> warning.message
     }
 

@@ -127,11 +127,10 @@ class LlmContextServiceTest : BasePlatformTestCase() {
 
         val notification = notifications.single()
         assertEquals(NotificationType.INFORMATION, notification.type)
-        assertEquals("LLM context copied to the clipboard", notification.title)
+        assertEquals("LLM context copied", notification.title)
         assertTrue(notification.content, notification.content.startsWith("3 files · "))
         assertTrue(notification.content, notification.content.contains(" tokens (cl100k_base)"))
-        assertTrue(notification.content, notification.content.contains("1 file was skipped:"))
-        assertTrue(notification.content, notification.content.contains("logo.png (binary)"))
+        assertTrue(notification.content, notification.content.endsWith("<br>Skipped 1: logo.png (binary)"))
     }
 
     fun `test the document of one file is that file, not the listing of its repository`() {
@@ -175,10 +174,8 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val notification = notifications.single()
         assertEquals(NotificationType.WARNING, notification.type)
         assertEquals("No file to embed", notification.title)
-        // Which folder, and why, and what to do: with every cfc.
-        assertTrue(notification.content, notification.content.contains("${sample.root.fileName}/build"))
-        assertTrue(notification.content, notification.content.contains("an ignore file or a pattern hides them"))
-        assertTrue(notification.content, notification.content.contains("select the file itself"))
+        // The essence first, then which folder: two short lines, with every cfc.
+        assertEquals("Everything selected is ignored or filtered out.<br>Ignored: ${sample.root.fileName}/build", notification.content)
     }
 
     fun `test an ignored folder beside a folder with files is named among what was skipped, by a cfc that reports it`() {
@@ -191,7 +188,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val content = notifications.single().content
         assertTrue(content, content.startsWith("2 files · "))
         // cfc 0.6.0 is not given the folder (its files are resolved beforehand), so it has nothing to say about it.
-        assertEquals(content, reportsIgnored, content.contains("build (an ignored folder"))
+        assertEquals(content, reportsIgnored, content.endsWith("<br>Skipped 1: build (ignored)"))
     }
 
     fun `test a selection across two repositories is refused with the two, and nothing is run`() {
@@ -205,7 +202,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
 
         assertEquals(BEFORE, clipboard())
         val notification = notifications.single()
-        assertEquals("The selection has no common root", notification.title)
+        assertEquals("Selection spans several roots", notification.title)
         assertTrue(notification.content, notification.content.contains(sample.root.toString()))
         assertTrue(notification.content, notification.content.contains(other.root.toString()))
     }
@@ -240,15 +237,15 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val first = service.copyToClipboard(large)
         val second = service.copyToClipboard(small)
         await { second.join() }
-        assertEquals("A context is already being generated", notifications.first().title)
+        assertEquals("Already generating a context", notifications.first().title)
 
         await { first.join() }
         assertTrue(clipboard().contains("fn main() {}"))
-        assertEquals(listOf("A context is already being generated", "LLM context copied to the clipboard"), notifications.map { it.title })
+        assertEquals(listOf("Already generating a context", "LLM context copied"), notifications.map { it.title })
 
         // And when it is done, the next one has its turn.
         copy(selection("README.md"))
-        assertEquals("LLM context copied to the clipboard", notifications.last().title)
+        assertEquals("LLM context copied", notifications.last().title)
     }
 
     // --- save ------------------------------------------------------------------------------------
@@ -262,8 +259,9 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(document, document.contains("fn main() {}"))
         assertTrue(document, document.trimStart().startsWith("<"))
         val notification = notifications.single()
-        assertEquals("LLM context saved to context.xml", notification.title)
-        assertTrue(notification.content, notification.content.startsWith("2 files · "))
+        // The name of the file is in the body: a long one would be cut off in a title.
+        assertEquals("LLM context saved", notification.title)
+        assertTrue(notification.content, notification.content.startsWith("context.xml · 2 files · "))
         assertTrue(notification.actions.map { it.templateText }.contains("Open"))
         assertNotNull("the IDE knows the new file", LocalFileSystem.getInstance().findFileByNioFile(output))
     }
@@ -331,7 +329,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
     fun `test an empty selection is told`() {
         copy(ContextSpec(ContextSource.Selection(emptyList()), CfcFilters()))
 
-        assertEquals("Nothing to generate a context from", notifications.single().title)
+        assertEquals("Nothing selected", notifications.single().title)
     }
 
     private companion object {
@@ -351,18 +349,13 @@ class LlmContextServiceTest : BasePlatformTestCase() {
 
         val notification = notifications.single()
         assertEquals("No file to embed", notification.title)
-        assertTrue(notification.content, notification.content.contains("An ignore file above the root of the run hides everything in it"))
-        assertTrue(notification.content, notification.content.contains("/home/me/.gitignore"))
-        assertTrue(notification.content, notification.content.contains("switch off \"Respect .gitignore\""))
+        assertEquals("Everything selected is ignored or filtered out.<br>Hidden by /home/me/.gitignore", notification.content)
     }
 
     fun `test a warning is worded by its kind, and one of an unknown kind as cfc worded it`() {
         fun warning(kind: String, path: String?) = CfcWarning(WarningKind.fromWireName(kind), kind, "as cfc said it", path)
 
-        assertEquals(
-            "Everything is hidden by the ignore file /repo/.gitignore, which lies above the root of the run.",
-            Presentation.warning(warning("ignored_from_above", "/repo/.gitignore")),
-        )
+        assertEquals("Everything is hidden by /repo/.gitignore.", Presentation.warning(warning("ignored_from_above", "/repo/.gitignore")))
         assertTrue(Presentation.warning(warning("output_in_project", "/p/out.txt")).contains("/p/out.txt"))
         assertEquals("as cfc said it", Presentation.warning(warning("something_new", "/p")))
         assertEquals("as cfc said it", Presentation.warning(warning("ignored_from_above", null)))
@@ -448,5 +441,32 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         } finally {
             settings.loadState(CfcProjectSettings.State())
         }
+    }
+
+    fun `test what a notification lists is a few names and a count, so that it stays two lines`() {
+        val prompts = object : UserPrompts {
+            override fun openSettings() = Unit
+            override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+        val notifier = CfcNotifier(project, prompts)
+
+        notifier.nothingToEmbed(emptyDirectories = listOf("p/build", "p/target", "p/node_modules", "p/dist"), ignoreFilesAbove = emptyList())
+        notifier.severalRoots(listOf("/a/one", "/a/two", "/a/three").map(Path::of))
+
+        assertEquals(
+            listOf(
+                "Everything selected is ignored or filtered out.<br>Ignored: p/build, p/target, +2 more",
+                "Select from one repository or project at a time: ${Path.of("/a/one")}, ${Path.of("/a/two")}, +1 more",
+            ),
+            notifications.map { it.content },
+        )
+    }
+
+    fun `test a path below the home directory is said from the home directory`() {
+        val home = System.getProperty("user.home")
+
+        assertEquals("~/dev/repo/.gitignore".replace('/', java.io.File.separatorChar), Presentation.path(Path.of(home, "dev", "repo", ".gitignore").toString()).replace('/', java.io.File.separatorChar))
+        assertEquals("Everything is hidden by ${Presentation.path(Path.of(home, ".gitignore").toString())}.", Presentation.warning(CfcWarning(WarningKind.IGNORED_FROM_ABOVE, "ignored_from_above", "m", Path.of(home, ".gitignore").toString())))
     }
 }
