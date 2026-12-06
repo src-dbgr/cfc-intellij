@@ -1,12 +1,16 @@
 package io.github.srcdbgr.cfc.platform
 
 import com.intellij.openapi.options.ConfigurationException
+import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.SkipReason
+import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
@@ -15,9 +19,12 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.toolwindow.ContextForm
+import io.github.srcdbgr.cfc.toolwindow.FileTable
+import io.github.srcdbgr.cfc.toolwindow.FormSections
 import io.github.srcdbgr.cfc.toolwindow.LlmContextPanel
 import java.nio.file.Path
 import javax.swing.JButton
+import javax.swing.JLabel
 import javax.swing.JTable
 
 /** The form of the tool window and the settings page are built, and what they show is what they hold. */
@@ -52,7 +59,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
         }
     }
 
-    private fun form(initial: ToolWindowSettings) = ContextForm(project, testRootDisposable, initial) { label("") }
+    private fun form(initial: ToolWindowSettings) = ContextForm(project, testRootDisposable, initial)
 
     fun `test the form reads back what it was given, field by field`() {
         assertEquals(everythingSet, form(everythingSet).read())
@@ -104,19 +111,57 @@ class UserInterfaceTest : BasePlatformTestCase() {
         assertNull(ProjectDirectory.resolve(project, "bad\u0000path"))
     }
 
-    fun `test the tool window shows what the project remembers and has its four buttons and its table`() {
+    fun `test the tool window has its four actions in a toolbar, the form the project remembers, and its table`() {
         CfcProjectSettings.getInstance(project).toolWindow = everythingSet
         val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
 
-        val panel = LlmContextPanel(project, disposable).component
+        val window = LlmContextPanel(project, disposable)
+        val panel = window.component
 
-        assertEquals(
-            listOf("Preview", "Count Tokens", "Copy", "Save…"),
-            UIUtil.findComponentsOfType(panel, JButton::class.java).map { it.text }.filter { it in setOf("Preview", "Count Tokens", "Copy", "Save…") },
-        )
+        assertEquals(listOf("Preview", "Count Tokens", "Copy", "Save…"), window.actions.map { it.templateText })
+        assertTrue("the actions are a toolbar above the form, not buttons in it", (panel as SimpleToolWindowPanel).toolbar != null)
+        assertEquals(emptyList<String>(), UIUtil.findComponentsOfType(panel.content, JButton::class.java).map { it.text }.filter { it == "Preview" || it == "Copy" })
         assertEquals(listOf("File", "Status", "Size"), UIUtil.findComponentOfType(panel, JTable::class.java)!!.let { table -> (0 until table.columnCount).map(table::getColumnName) })
         assertTrue(UIUtil.findComponentsOfType(panel, JBTextField::class.java).any { it.text == "kt, md" })
         Disposer.dispose(disposable)
+    }
+
+    fun `test the filters that are seldom used and the layout are folded, and which are open is remembered`() {
+        val changes = mutableListOf<FormSections>()
+        val form = ContextForm(project, testRootDisposable, ToolWindowSettings(directory = somewhere), FormSections(), changes::add)
+        fun field(emptyText: String) = UIUtil.findComponentsOfType(form.component, JBTextField::class.java).first { it.emptyText.text == emptyText }
+
+        // In view: the extensions. Folded: the patterns and the largest file (and the fields without a hint beside them).
+        assertTrue(field("As in kt, md").isVisible)
+        assertFalse(field("gitignore syntax, as in src/, *.md").isVisible)
+        assertFalse(field("As in 512K or 2M").isVisible)
+
+        val opened = ContextForm(project, testRootDisposable, ToolWindowSettings(directory = somewhere), FormSections(moreFilters = true, document = false))
+        assertTrue(UIUtil.findComponentsOfType(opened.component, JBTextField::class.java).first { it.emptyText.text == "As in 512K or 2M" }.isVisible)
+
+        // The project remembers them on their own: opening a section sets no filter.
+        val settings = CfcProjectSettings.getInstance(project)
+        settings.moreFiltersExpanded = true
+        assertFalse(settings.state.remembered)
+        settings.toolWindow = everythingSet
+        assertTrue("the sections survive what the form is set to", settings.moreFiltersExpanded)
+        assertFalse(settings.documentExpanded)
+        assertEquals(emptyList<FormSections>(), changes)
+    }
+
+    fun `test the table says little in a cell and the rest in its tooltip`() {
+        val embedded = FileEntry("/work/project/src/main.rs", "src/main.rs", "project/src/main.rs", 2048, inDocument = true, skipped = null)
+        val skipped = FileEntry("/work/project/big.bin", "big.bin", "project/big.bin", 3L shl 20, inDocument = false, Skipped(SkipReason.TOO_LARGE, "too_large", size = 3L shl 20))
+        val table = FileTable().apply { show(listOf(embedded, skipped)) }.component
+
+        fun cell(row: Int, column: Int) = table.prepareRenderer(table.getCellRenderer(row, column), row, column) as JLabel
+
+        // The path from the root of the run, without the name of the root that every row would repeat; sorted by it.
+        assertEquals(listOf("big.bin", "skipped: too large", "3 MiB"), (0..2).map { cell(0, it).text })
+        assertEquals(listOf("src/main.rs", "embedded", "2 KiB"), (0..2).map { cell(1, it).text })
+        assertEquals("/work/project/src/main.rs", cell(1, 0).toolTipText)
+        assertEquals("Skipped: too large, 3 MiB", cell(0, 1).toolTipText)
+        assertEquals("In document", cell(1, 1).toolTipText)
     }
 
     fun `test the settings page shows the settings and writes back what it shows`() {

@@ -10,7 +10,7 @@ import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.Cell
-import com.intellij.ui.dsl.builder.Row
+import com.intellij.ui.dsl.builder.CollapsibleRow
 import com.intellij.ui.dsl.builder.bind
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
@@ -26,22 +26,29 @@ import io.github.srcdbgr.cfc.ui.formatComboBox
 import io.github.srcdbgr.cfc.ui.listField
 import io.github.srcdbgr.cfc.ui.sizeField
 
+/** Which of the sections of the form that are folded by default are open. */
+data class FormSections(val moreFilters: Boolean = false, val document: Boolean = false)
+
 /**
  * The form of the tool window: where the document is taken from, the filters and the layout.
  * Every field shows and changes one property of the [ToolWindowSettings] it holds, and it is the
  * one place that validates what is typed. (Whether the directory exists is not validated here:
  * that would read the disk on the UI thread, and cfc says so itself when it is run.)
  *
- * @param actions adds the buttons below the fields
+ * What is used every time is in view: the source, the extensions, the ignore files. The other
+ * filters and the layout of the document are in two sections that are folded until they are
+ * opened; which of them are open is told to [onSectionsChanged], for remembering.
  */
 class ContextForm(
     private val project: Project,
     parentDisposable: Disposable,
     initial: ToolWindowSettings,
-    actions: Row.() -> Unit,
+    sections: FormSections = FormSections(),
+    private val onSectionsChanged: (FormSections) -> Unit = {},
 ) {
     /** What the fields were last applied to. */
     private var settings = initial
+    private var sections = sections
 
     // The properties the fields are bound to: each reads one property of the settings and replaces it.
     private var scopeMode: ScopeMode
@@ -78,6 +85,14 @@ class ContextForm(
 
     private fun filter(change: CfcFilters.() -> CfcFilters) = update { copy(filters = filters.change()) }
 
+    private fun sections(change: FormSections.() -> FormSections) {
+        sections = sections.change()
+        onSectionsChanged(sections)
+    }
+
+    private lateinit var moreFilters: CollapsibleRow
+    private lateinit var document: CollapsibleRow
+
     /** The source "the files that were handed over", which is there only once files were. */
     private lateinit var givenFiles: JBRadioButton
     private val hasGivenFiles = AtomicBooleanProperty(false)
@@ -87,20 +102,17 @@ class ContextForm(
         buttonsGroup(CfcBundle.message("toolwindow.source")) {
             row {
                 directoryMode = radioButton(CfcBundle.message("toolwindow.source.directory"), ScopeMode.DIRECTORY)
-            }
-            indent {
-                row {
-                    textFieldWithBrowseButton(
-                        FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle(CfcBundle.message("toolwindow.source.directory.browse")),
-                        project,
-                    )
-                        .bindText(::directory)
-                        .align(AlignX.FILL)
-                        .validationOnApply { directoryError(it.text) }
-                        .enabledIf(directoryMode.selected)
-                        .comment(CfcBundle.message("toolwindow.source.directory.comment"))
-                        .applyToComponent { (textField as? JBTextField)?.emptyText?.text = ProjectDirectory.of(project)?.toString().orEmpty() }
-                }
+                textFieldWithBrowseButton(
+                    FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle(CfcBundle.message("toolwindow.source.directory.browse")),
+                    project,
+                )
+                    .bindText(::directory)
+                    .align(AlignX.FILL)
+                    .validationOnApply { directoryError(it.text) }
+                    .enabledIf(directoryMode.selected)
+                    .applyToComponent {
+                        (textField as? JBTextField)?.emptyText?.text = CfcBundle.message("toolwindow.source.directory.comment")
+                    }
             }
             row {
                 radioButton(CfcBundle.message("toolwindow.source.selection"), ScopeMode.PROJECT_VIEW_SELECTION)
@@ -110,17 +122,22 @@ class ContextForm(
             }.visibleIf(hasGivenFiles)
         }.bind(::scopeMode)
 
-        group(CfcBundle.message("toolwindow.filters")) {
-            row(CfcBundle.message("toolwindow.extensions")) {
-                listField({ settings.filters.extensions }, { filter { copy(extensions = it) } }).align(AlignX.FILL)
-                    .comment(CfcBundle.message("toolwindow.extensions.comment"))
-            }
+        row(CfcBundle.message("toolwindow.extensions")) {
+            listField({ settings.filters.extensions }, { filter { copy(extensions = it) } }).align(AlignX.FILL)
+                .applyToComponent { emptyText.text = CfcBundle.message("toolwindow.extensions.comment") }
+        }
+        row {
+            checkBox(CfcBundle.message("settings.respect.gitignore")).bindSelected(::respectIgnoreFiles)
+        }
+
+        collapsibleGroup(CfcBundle.message("toolwindow.more.filters")) {
             row(CfcBundle.message("toolwindow.include")) {
                 listField({ settings.filters.includePatterns }, { filter { copy(includePatterns = it) } }).align(AlignX.FILL)
-                    .comment(CfcBundle.message("toolwindow.patterns.comment"))
+                    .applyToComponent { emptyText.text = CfcBundle.message("toolwindow.patterns.comment") }
             }
             row(CfcBundle.message("toolwindow.ignore")) {
                 listField({ settings.filters.ignorePatterns }, { filter { copy(ignorePatterns = it) } }).align(AlignX.FILL)
+                    .applyToComponent { emptyText.text = CfcBundle.message("toolwindow.patterns.comment") }
             }
             row(CfcBundle.message("toolwindow.name")) {
                 textField().bindText(::nameContains).align(AlignX.FILL)
@@ -130,31 +147,31 @@ class ContextForm(
             }
             row {
                 checkBox(CfcBundle.message("toolwindow.case.sensitive")).bindSelected(::caseSensitive)
-                    .comment(CfcBundle.message("toolwindow.case.sensitive.comment"))
-            }
-            row {
-                checkBox(CfcBundle.message("settings.respect.gitignore")).bindSelected(::respectIgnoreFiles)
             }
             row(CfcBundle.message("toolwindow.max.file.size")) {
                 sizeField({ settings.filters.maxFileSizeBytes }, { filter { copy(maxFileSizeBytes = it) } })
-                    .comment(CfcBundle.message("toolwindow.max.file.size.comment"))
+                    .applyToComponent { emptyText.text = CfcBundle.message("toolwindow.max.file.size.comment") }
             }
+        }.apply {
+            expanded = sections.moreFilters
+            addExpandedListener { open -> sections { copy(moreFilters = open) } }
+            moreFilters = this
         }
 
-        group(CfcBundle.message("toolwindow.document")) {
+        collapsibleGroup(CfcBundle.message("toolwindow.document")) {
             row(CfcBundle.message("settings.format")) {
                 formatComboBox(::format)
             }
             row {
                 checkBox(CfcBundle.message("toolwindow.tree")).bindSelected(::includeTree)
-                    .comment(CfcBundle.message("settings.include.tree.comment"))
-            }
-            row {
+                    .applyToComponent { toolTipText = CfcBundle.message("settings.include.tree.comment") }
                 checkBox(CfcBundle.message("toolwindow.header")).bindSelected(::includeHeader)
             }
+        }.apply {
+            expanded = sections.document
+            addExpandedListener { open -> sections { copy(document = open) } }
+            document = this
         }
-
-        row { actions() }
     }.also { it.registerValidators(parentDisposable) }
 
     /**
@@ -169,12 +186,18 @@ class ContextForm(
 
     /**
      * What the fields say now. `null` if a field is invalid: its error is shown at the field, and
-     * the first such field gets the focus.
+     * the first such field gets the focus. (A field in a folded section is still a field.)
      */
     fun read(): ToolWindowSettings? {
         val errors = component.validateAll()
         if (errors.isNotEmpty()) {
-            errors.first().component?.requestFocusInWindow()
+            val invalid = errors.first().component
+            // An error at a field nobody sees helps nobody: the folded sections are opened to show it.
+            if (invalid != null && !invalid.isShowing) {
+                moreFilters.expanded = true
+                document.expanded = true
+            }
+            invalid?.requestFocusInWindow()
             return null
         }
         component.apply()
