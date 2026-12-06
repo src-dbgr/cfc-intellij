@@ -54,7 +54,8 @@ object CfcArguments {
             if (!includeTree) arguments += "--no-tree"
             if (!includeHeader) arguments += "--no-header"
         }
-        if (options.treeOfSelection && options.filters.includeTree) arguments += "--tree-selection"
+        // `--tree` and `--no-tree` exclude each other; the default scope (the project) is not written.
+        if (options.treeOfSelection && options.filters.includeTree) arguments += "--tree=selection"
         if (options.files != null) {
             arguments += "--files-from=-"
             arguments += "--null"

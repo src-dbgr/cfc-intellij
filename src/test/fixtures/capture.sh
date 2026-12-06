@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Captures the outputs of a real cfc that the JSON tests parse (src/test/resources/fixtures).
 #
-#   src/test/fixtures/capture.sh [path/to/cfc]      (default: cfc on the PATH)
+#   src/test/fixtures/capture.sh [path/to/cfc]          (default: cfc on the PATH)
+#   src/test/fixtures/capture.sh --next path/to/cfc     only the fixtures of the abilities that came
+#                                                       after cfc 0.6.0, from a cfc that has them
+#
+# The fixtures of the first form are those of cfc 0.6.0 and stay that: they are what the oldest cfc
+# the plugin works with writes. The second form adds what a later cfc writes on top (directories in
+# the list of files, the skip reason "ignored") and touches none of the others.
 #
 # Every file is what cfc wrote, byte for byte, with one substitution: the temporary directory the
 # sample project lived in is replaced by /work, so that the fixtures do not depend on the machine.
 # The header of a document carries the time of the run; it is pinned with --timestamp.
 set -euo pipefail
 
+NEXT=false
+if [ "${1:-}" = "--next" ]; then NEXT=true; shift; fi
 CFC="${1:-cfc}"
 OUT="$(cd "$(dirname "$0")/../resources/fixtures" && pwd)"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -36,6 +44,20 @@ save() {
 }
 
 T=(--timestamp 2026-01-01T00:00:00Z)
+
+if $NEXT; then
+  "$CFC" version --json | grep -q '"directories_in_files"' || { echo "$CFC does not take directories in its list of files" >&2; exit 1; }
+  printf '*.log\ntarget/\n' > "$P/.gitignore"
+  mkdir -p "$P/target/debug" "$P/.git"
+  printf 'build output\n' > "$P/target/debug/out.txt"
+  printf 'ref: refs/heads/main\n' > "$P/.git/HEAD"
+  save next-version.json 1 "$CFC" version --json
+  # Named: a directory, a file, a directory an ignore file names, and the data of the repository.
+  save next-plan-directories.json 1 bash -c 'printf "src\0docs/guide.md\0target\0.git\0" | "$0" plan "$1" --json --tree=selection --files-from - --null' "$CFC" "$P"
+  # Nothing but what the scan does not list: a document without the content of any file.
+  save next-concat-ignored.json 1 bash -c 'printf "target\0" | "$0" concat "$1" --json --no-tree --files-from - --null --timestamp 2026-01-01T00:00:00Z' "$CFC" "$P"
+  exit 0
+fi
 
 save version.json 1 "$CFC" version --json
 save concat-file.json 1 "$CFC" concat "$P" --json --tokens "${T[@]}" -o "$WORK/context.txt"

@@ -9,6 +9,9 @@ enum class SkipReason(val wireName: String?) {
     LINK_OUT_OF_PROJECT("link_out_of_project"),
     SPECIAL_FILE("special_file"),
 
+    /** A directory that was named and that the scan does not list: an ignore file or a pattern hides it. It stands for no file. */
+    IGNORED("ignored"),
+
     /** A reason this plugin does not know: cfc may add reasons within a schema version. */
     OTHER(null),
     ;

@@ -395,4 +395,46 @@ class CfcJsonTest {
         assertEquals(500, (read as CfcOutput.Success).result.document!!.lines().count { it.isNotEmpty() })
         assertEquals(400, read.result.files.size)
     }
+
+    // --- what a cfc after 0.6.0 writes (captured from one: capture.sh --next) ---------------------
+
+    @Test
+    fun `the later abilities are in the features`() {
+        val version = result(CfcCommand.Version, "next-version.json")
+
+        assertTrue(version.capabilities.directoriesInFiles)
+        assertTrue(version.capabilities.treeSelection)
+        assertEquals(emptySet<String>(), version.capabilities.missingRequired)
+        // And cfc 0.6.0 has neither.
+        result(CfcCommand.Version, "version.json").capabilities.let {
+            assertEquals(false, it.directoriesInFiles)
+            assertEquals(false, it.treeSelection)
+        }
+    }
+
+    @Test
+    fun `a named directory stands for the files below it, and one the scan does not list is ignored`() {
+        // Named: src, docs/guide.md, target (an ignore file names it), .git
+        val plan = result(plan, "next-plan-directories.json")
+
+        assertEquals(listOf("docs/guide.md", "src/main.rs", "src/sub/a.txt"), plan.files.filter { it.inDocument }.map { it.relativePath })
+        val ignored = plan.files.filter { it.skipped?.reason == SkipReason.IGNORED }
+        assertEquals(listOf(".git", "target"), ignored.map { it.relativePath })
+        ignored.forEach { directory ->
+            assertEquals(Skipped(SkipReason.IGNORED, "ignored"), directory.skipped)
+            assertNull(directory.size)
+            assertEquals(false, directory.inDocument)
+        }
+        assertEquals(3, plan.selectedCount)
+        assertEquals(2, plan.leftOutCount)
+    }
+
+    @Test
+    fun `a run of nothing but an ignored directory embeds no file and says why`() {
+        val result = result(concat, "next-concat-ignored.json")
+
+        assertEquals(0, result.embeddedCount)
+        assertEquals(listOf("project/target"), result.skippedFiles.map { it.displayPath })
+        assertEquals(SkipReason.IGNORED, result.files.single().skipped?.reason)
+    }
 }

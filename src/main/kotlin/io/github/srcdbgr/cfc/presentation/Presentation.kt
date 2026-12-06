@@ -37,6 +37,7 @@ object Presentation {
         SkipReason.DIRECTORY -> CfcBundle.message("skip.directory")
         SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.link.out.of.project")
         SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.special.file")
+        SkipReason.IGNORED -> CfcBundle.message("skip.ignored")
         SkipReason.OTHER -> skipped.wireReason
     }
 

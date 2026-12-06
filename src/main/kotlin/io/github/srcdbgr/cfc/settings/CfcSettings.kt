@@ -92,9 +92,11 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
         const val DEFAULT_MAX_CLIPBOARD_BYTES: Long = 8L * 1024 * 1024
 
         /**
-         * A cfc may scan hidden files, and the data of a repository is never context. Without a
-         * slash, so that the `.git` file of a work tree or a submodule is covered as well. A cfc
-         * that leaves `.git` out by itself makes the pattern redundant, not wrong.
+         * The data of a repository is never context. cfc 0.6.0 lists `.git` like any hidden
+         * directory, so the pattern is needed for as long as a cfc of that kind may be in use (it
+         * is the one that is bundled until a newer release exists, and a user may configure one).
+         * Later versions never list `.git`; for them the pattern is redundant and harmless.
+         * Without a slash, so that the `.git` file of a work tree or a submodule is covered too.
          */
         const val DEFAULT_ALWAYS_IGNORE: String = ".git"
 

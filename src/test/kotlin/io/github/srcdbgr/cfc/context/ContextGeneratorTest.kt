@@ -140,7 +140,7 @@ class ContextGeneratorTest {
 
         invocations.forEach { invocation ->
             assertTrue("${invocation.arguments}", "--no-tree" in invocation.arguments)
-            assertFalse("--tree-selection" in invocation.arguments)
+            assertFalse(invocation.arguments.any { it.startsWith("--tree") })
         }
     }
 
@@ -149,7 +149,7 @@ class ContextGeneratorTest {
         generator(CfcCapabilities.TREE_SELECTION).measure(selection(files = listOf("src/main.rs")))
 
         val arguments = invocations.single().arguments
-        assertTrue("--tree-selection" in arguments)
+        assertTrue("--tree=selection" in arguments)
         assertFalse("--no-tree" in arguments)
     }
 
@@ -159,7 +159,7 @@ class ContextGeneratorTest {
 
         val arguments = invocations.single().arguments
         assertTrue("--no-tree" in arguments)
-        assertFalse("--tree-selection" in arguments)
+        assertFalse(arguments.any { it.startsWith("--tree") })
     }
 
     // --- a selection, with a cfc that takes directories ------------------------------------------
@@ -170,6 +170,40 @@ class ContextGeneratorTest {
 
         assertEquals(listOf("concat"), commands)
         assertEquals(listOf("big.txt", "src", "docs"), named(invocations.single()))
+    }
+
+    @Test
+    fun `a whole root needs no list, whatever cfc can do`() = runBlocking<Unit> {
+        generator(CfcCapabilities.DIRECTORIES_IN_FILES, CfcCapabilities.TREE_SELECTION).measure(wholeRoot)
+
+        val invocation = invocations.single()
+        assertNull(invocation.stdin)
+        assertFalse("the tree of a whole root is the tree of the project", invocation.arguments.any { it.startsWith("--tree") || it == "--no-tree" })
+    }
+
+    @Test
+    fun `folders that cfc reports as ignored are named when there is nothing to embed`() {
+        // The answers of a real cfc that was given nothing but a directory an ignore file names.
+        val later = generator(CfcCapabilities.DIRECTORIES_IN_FILES, CfcCapabilities.TREE_SELECTION)
+        concatOutput = Fixtures.text("next-concat-ignored.json")
+        planOutput = Fixtures.text("next-plan-directories.json").replace("\"selected\":3", "\"selected\":0")
+        val ignored = selection(directories = listOf("target"))
+
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { later.render(ignored, maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { later.save(ignored, Path.of("/work/out.txt")) } }
+
+        assertEquals(listOf("project/target"), copied.emptyDirectories)
+        assertEquals(listOf("project/.git", "project/target"), saved.emptyDirectories)
+        assertEquals("the document was asked for once, the file never", listOf("concat", "plan"), commands)
+    }
+
+    @Test
+    fun `folders without a file in the plan are named when there is nothing to embed, by a cfc that takes files only`() {
+        val failure = assertThrows(NothingToEmbedException::class.java) {
+            runBlocking { generator.render(selection(directories = listOf("build", "node_modules")), maxOutputBytes = null) }
+        }
+
+        assertEquals(listOf("project/build", "project/node_modules"), failure.emptyDirectories)
     }
 
     // --- nothing to embed ------------------------------------------------------------------------

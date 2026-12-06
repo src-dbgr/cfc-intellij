@@ -118,8 +118,8 @@ class LlmContextService(private val project: Project, private val coroutineScope
                 is RequestResolution.SeveralRoots -> return null.also { notifier.severalRoots(resolution.roots) }
             }
             return progress.run(title) { listener -> operation(request, listener) }
-        } catch (_: NothingToEmbedException) {
-            notifier.nothingToEmbed()
+        } catch (e: NothingToEmbedException) {
+            notifier.nothingToEmbed(e.emptyDirectories)
         } catch (e: CfcFailedException) {
             if (e.error.kind == CfcErrorKind.OUTPUT_TOO_LARGE && onTooLarge != null) onTooLarge(e.error.limit) else notifier.failed(e)
         } catch (e: CfcException) {
