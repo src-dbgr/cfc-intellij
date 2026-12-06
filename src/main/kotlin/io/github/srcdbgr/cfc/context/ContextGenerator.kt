@@ -17,6 +17,7 @@ import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -186,7 +187,7 @@ class ContextGenerator(private val client: CfcClient) {
             options.copy(files = files),
             selectsFiles = if (scope.files.isEmpty()) files.isNotEmpty() else null,
             emptyDirectories = scope.directories.filter { directory -> below.none { it.startsWith("$directory/") } }
-                .map { "${scope.root.fileName}/$it" },
+                .map { shownPath(scope.root, it) },
         )
     }
 
@@ -196,6 +197,14 @@ class ContextGenerator(private val client: CfcClient) {
         val below = FileFilter { file -> file.inDocument && file.relativePath?.let { path -> ancestors(path).any { it in selected } } == true }
         return client.plan(options, below, onProgress).files.mapNotNull { it.relativePath }
     }
+
+    /**
+     * The path the document would show for a path of the root: from the name of the root, with
+     * the separators of the platform, as cfc writes its `display_path`. For telling the user; what
+     * is compared are the relative paths, which have `/` on every system.
+     */
+    private fun shownPath(root: Path, relativePath: String): String =
+        (listOfNotNull(root.fileName?.toString()) + relativePath.split('/')).joinToString(File.separator)
 
     /** `a/b/c.txt` gives `a/b`, `a`. */
     private fun ancestors(relativePath: String): Sequence<String> =

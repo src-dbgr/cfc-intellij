@@ -17,6 +17,7 @@ import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import org.jetbrains.annotations.Nls
+import java.io.File
 import java.text.DecimalFormat
 import java.text.NumberFormat
 
@@ -96,9 +97,31 @@ object Presentation {
     @Nls
     fun statusShort(file: FileEntry): String = words(file).short
 
-    /** A path as a person names it: below the home directory, from `~`. */
+    /*
+     * Paths. What is shown is in the form of the platform: cfc writes `path` and `display_path` with the
+     * separators of the system it runs on (`project\src\main.rs` on Windows), and so does the plugin for
+     * what it shows of its own. What is compared is never a shown path: selections and the files of a run
+     * are compared by `relative_path`, which has `/` between its names on every system.
+     */
+
+    /**
+     * An absolute path as a person names it on this system: on Unix below the home directory from
+     * `~`, on Windows as it is (there `~` is no way to write a path, and the IDE does not use it).
+     */
     @NlsSafe
     fun path(path: String): String = FileUtil.getLocationRelativeToUserHome(path)
+
+    /** The last name of a shown path, whichever separator it is written with. */
+    @NlsSafe
+    fun fileName(shownPath: String): String = shownPath.substringAfterLast('/').substringAfterLast('\\')
+
+    /**
+     * The path of a file from the root of its run, for showing: with the separators of the
+     * platform. (`relative_path` has `/` on every system, which is right for comparing and for
+     * handing back to cfc, and looks foreign in a table on Windows.)
+     */
+    @NlsSafe
+    fun pathFromRoot(file: FileEntry): String = file.relativePath?.replace('/', File.separatorChar) ?: file.displayPath
 
     /**
      * A name or a path for a place with little room: at most [maxLength] characters, the middle
