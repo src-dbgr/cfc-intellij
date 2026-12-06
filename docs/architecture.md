@@ -188,6 +188,14 @@ The pattern `.git` that is always ignored by default belongs to the fallback as 
   from the root, a status of a word or two) and its tooltip says the rest.
 - **One wording.** A status, a reason, a size and a path are worded in `Presentation`, in a long
   form and, where a list or a column needs it, a short one.
+- **Paths are shown as the platform writes them and compared as `cfc` names them.** `cfc` writes
+  `path` and `display_path` (and the paths in a document) with the separators of the system it runs
+  on, so on Windows a document and a notification say `project\src\main.rs`; what the plugin shows
+  of its own (a path from the root in the table, a folder without files) is written the same way,
+  and a home directory is `~` only on Unix. Nothing is ever compared in that form: a selection, the
+  files below a folder and the rows of the table go by `relative_path`, which has `/` between its
+  names on every system. Where a shown path is taken apart (its last name, its middle left out),
+  either separator is read.
 
 ### Threading: coroutines
 
