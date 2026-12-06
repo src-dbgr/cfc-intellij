@@ -5,7 +5,7 @@ import com.intellij.util.ui.ColumnInfo
 import com.intellij.util.ui.ListTableModel
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.FileEntry
-import io.github.srcdbgr.cfc.notification.Presentation
+import io.github.srcdbgr.cfc.presentation.Presentation
 import javax.swing.SwingConstants
 import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.TableCellRenderer

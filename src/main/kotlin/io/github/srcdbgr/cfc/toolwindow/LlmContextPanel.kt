@@ -10,20 +10,18 @@ import com.intellij.util.ui.JBUI
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.PlanResult
-import io.github.srcdbgr.cfc.notification.Presentation
+import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
 import io.github.srcdbgr.cfc.services.LlmContextService
+import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
-import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.ui.ProjectViewSelection
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.awt.BorderLayout
-import java.nio.file.InvalidPathException
-import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -35,7 +33,7 @@ import javax.swing.JPanel
  */
 class LlmContextPanel(private val project: Project, parentDisposable: Disposable) {
     private val service = LlmContextService.getInstance(project)
-    private val coroutineScope = service.childScope(parentDisposable)
+    private val coroutineScope = ToolWindowScope.getInstance(project).forPanel(parentDisposable)
     private val buttons = mutableListOf<JButton>()
     private val summary = JBLabel(CfcBundle.message("toolwindow.summary.none")).apply { border = JBUI.Borders.empty(6, 8) }
     private val table = FileTable()
@@ -80,27 +78,19 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         whileBusy { service.saveToFile(spec, file).join() }
     }
 
-    /** Reads the form, remembers it, and says what to run; `null` if a field is invalid. */
+    /** Reads the form, remembers it, and says what to run; `null` if a field is invalid (the form shows which). */
     private fun spec(): ContextSpec? {
         val settings = form.read() ?: return null
         CfcProjectSettings.getInstance(project).toolWindow = settings
-        return ContextSpec(source(settings), settings.filters)
+        val source = when (settings.scopeMode) {
+            ScopeMode.PROJECT_VIEW_SELECTION -> ContextSource.Selection(ProjectViewSelection.current(project))
+            // The form has validated that the text names a directory.
+            ScopeMode.DIRECTORY -> ContextSource.Directory(ProjectDirectory.resolve(project, settings.directory) ?: return null)
+        }
+        return ContextSpec(source, settings.filters)
     }
 
-    private fun source(settings: ToolWindowSettings): ContextSource = when (settings.scopeMode) {
-        ScopeMode.PROJECT_VIEW_SELECTION -> ContextSource.Selection(ProjectViewSelection.current(project))
-        ScopeMode.DIRECTORY -> directory(settings.directory.ifEmpty { project.basePath.orEmpty() })
-            ?.let(ContextSource::Directory)
-            ?: ContextSource.Selection(emptyList()) // no directory to name: reported as "nothing selected"
-    }
-
-    private fun directory(text: String): Path? = try {
-        text.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath() }
-    } catch (_: InvalidPathException) {
-        null
-    }
-
-    /** Runs one operation at a time: the buttons are disabled until it has ended, however it ends. */
+    /** The buttons are disabled until the operation has ended, however it ends. (That only one runs at a time is the service's rule.) */
     private fun whileBusy(operation: suspend () -> Unit) {
         coroutineScope.launch(Dispatchers.EDT) {
             buttons.forEach { it.isEnabled = false }
@@ -119,7 +109,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        )
+        ) + listed(plan.files.size, plan.selectedCount + plan.leftOutCount)
         table.show(plan.files)
     }
 
@@ -137,6 +127,11 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         } else {
             CfcBundle.message("toolwindow.summary.measured", Presentation.size(result.bytes), result.embeddedCount, result.skippedCount)
         }
+        summary.text += listed(result.files.size, result.embeddedCount + result.skippedCount)
         table.show(result.files)
     }
+
+    /** Says so if the table holds fewer files than the run has: a result keeps a bounded number of them. */
+    private fun listed(shown: Int, total: Int): String =
+        if (shown < total) " " + CfcBundle.message("toolwindow.summary.listed", shown) else ""
 }

@@ -4,14 +4,14 @@ import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import io.github.srcdbgr.cfc.client.CfcClient
-import io.github.srcdbgr.cfc.client.CfcExecutor
-import io.github.srcdbgr.cfc.client.VerifiedBinary
 import io.github.srcdbgr.cfc.client.binary.BundleManifest
 import io.github.srcdbgr.cfc.client.binary.BundledBinaryInstaller
 import io.github.srcdbgr.cfc.client.binary.CachingBinaryProvider
 import io.github.srcdbgr.cfc.client.binary.CfcBinaryResolver
 import io.github.srcdbgr.cfc.client.binary.CfcBinaryVerifier
 import io.github.srcdbgr.cfc.client.binary.HostPlatform
+import io.github.srcdbgr.cfc.client.binary.VerifiedBinary
+import io.github.srcdbgr.cfc.client.exec.CfcExecutor
 import io.github.srcdbgr.cfc.client.process.PlatformProcessRunner
 import io.github.srcdbgr.cfc.context.ContextGenerator
 import io.github.srcdbgr.cfc.settings.CfcSettings
@@ -32,6 +32,7 @@ class CfcService {
     private val binaries = CachingBinaryProvider(
         resolver = CfcBinaryResolver(
             platform = HostPlatform.current(),
+            manifest = bundle,
             installer = BundledBinaryInstaller(bundleDirectory(), runDirectory(), bundle),
         ),
         verifier = CfcBinaryVerifier(executor),
@@ -65,6 +66,9 @@ class CfcService {
     private fun runDirectory(): Path = PathManager.getSystemDir().resolve(RUN_DIRECTORY)
 
     companion object {
+        /** The largest document that is held in memory and so the largest that reaches the clipboard, whatever the settings say. */
+        const val MAX_DOCUMENT_BYTES: Long = CfcExecutor.MAX_DOCUMENT_BYTES
+
         private const val LIBRARY_DIRECTORY = "lib"
         private const val BUNDLE_DIRECTORY = "bin"
         private const val RUN_DIRECTORY = "cfc-intellij"

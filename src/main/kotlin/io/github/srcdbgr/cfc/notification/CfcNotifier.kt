@@ -6,25 +6,24 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
-import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
-import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcException
-import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.ConcatResult
-import io.github.srcdbgr.cfc.settings.CfcConfigurable
-import io.github.srcdbgr.cfc.ui.SaveTargetChooser
+import io.github.srcdbgr.cfc.presentation.Presentation
 import org.jetbrains.annotations.Nls
 import java.nio.file.Path
 
-/** Tells the user what a run did or why it did not: the notifications of the plugin. */
-class CfcNotifier(private val project: Project) {
+/**
+ * Tells the user what a run did or why it did not: the notifications of the plugin. What an action
+ * of a notification asks the user for goes through [prompts].
+ */
+class CfcNotifier(private val project: Project, private val prompts: UserPrompts) {
 
     fun copied(result: ConcatResult) {
         notify(CfcBundle.message("notification.copied.title"), summary(result), NotificationType.INFORMATION)
@@ -47,11 +46,23 @@ class CfcNotifier(private val project: Project) {
     }
 
     fun nothingSelected() {
-        notify(
-            CfcBundle.message("notification.nothing.selected.title"),
-            CfcBundle.message("notification.nothing.selected.text"),
-            NotificationType.WARNING,
-        )
+        warn(CfcBundle.message("notification.nothing.selected.title"), CfcBundle.message("notification.nothing.selected.text"))
+    }
+
+    /** The selection has no root of its own; [roots] are the roots its parts belong to. */
+    fun severalRoots(roots: List<Path>) {
+        val listed = roots.take(MAX_LISTED).joinToString("") { "<br>&nbsp;&nbsp;" + StringUtil.escapeXmlEntities(it.toString()) }
+        warn(CfcBundle.message("notification.several.roots.title"), CfcBundle.message("notification.several.roots.text") + listed)
+    }
+
+    /** No file passes the filters and the ignore files: nothing was copied or written. */
+    fun nothingToEmbed() {
+        warn(CfcBundle.message("notification.nothing.to.embed.title"), CfcBundle.message("notification.nothing.to.embed.text"))
+    }
+
+    /** A run was asked for while another one of this project is under way. */
+    fun busy() {
+        warn(CfcBundle.message("notification.busy.title"), CfcBundle.message("notification.busy.text"))
     }
 
     /** The document is larger than the clipboard may take: offer to write it to a file, which has no limit. */
@@ -61,21 +72,14 @@ class CfcNotifier(private val project: Project) {
         val notification = create(CfcBundle.message("failure.title.too.large"), text, NotificationType.WARNING)
         notification.addAction(
             NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.save.instead")) {
-                SaveTargetChooser.choose(project, format)?.let(saveInstead)
+                prompts.chooseSaveFile(format)?.let(saveInstead)
             },
         )
         notification.addAction(settingsAction())
         notification.notify(project)
     }
 
-    /**
-     * @param onTooLarge what to do instead of the plain failure if the document exceeded its limit
-     */
-    fun failed(failure: CfcException, onTooLarge: ((limit: Long?) -> Unit)? = null) {
-        if (failure is CfcFailedException && failure.error.kind == CfcErrorKind.OUTPUT_TOO_LARGE && onTooLarge != null) {
-            onTooLarge(failure.error.limit)
-            return
-        }
+    fun failed(failure: CfcException) {
         val text = StringUtil.escapeXmlEntities(Presentation.failureText(failure))
         val notification = create(Presentation.failureTitle(failure), text, NotificationType.ERROR)
         if (failure is CfcBinaryException) notification.addAction(settingsAction())
@@ -88,25 +92,27 @@ class CfcNotifier(private val project: Project) {
         append(SEPARATOR).append(Presentation.size(result.bytes))
         result.tokens?.let { append(SEPARATOR).append(CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding)) }
 
-        val skipped = result.skippedFiles
-        if (skipped.isNotEmpty()) {
-            append("<br>").append(CfcBundle.message("notification.summary.skipped", skipped.size))
-            skipped.take(MAX_LISTED_SKIPPED).forEach { file ->
+        if (result.skippedCount > 0) {
+            append("<br>").append(CfcBundle.message("notification.summary.skipped", result.skippedCount))
+            val named = result.skippedFiles.take(MAX_LISTED)
+            named.forEach { file ->
                 append("<br>&nbsp;&nbsp;")
                 append(StringUtil.escapeXmlEntities(file.displayPath))
                 file.skipped?.let { append(" (").append(StringUtil.escapeXmlEntities(Presentation.skipReason(it))).append(')') }
             }
-            if (skipped.size > MAX_LISTED_SKIPPED) {
-                append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", skipped.size - MAX_LISTED_SKIPPED))
+            if (result.skippedCount > named.size) {
+                append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", result.skippedCount - named.size))
             }
         }
         result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(it.message)) }
     }
 
     private fun settingsAction(): NotificationAction =
-        NotificationAction.createSimple(CfcBundle.message("notification.action.settings")) {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, CfcConfigurable::class.java)
-        }
+        NotificationAction.createSimple(CfcBundle.message("notification.action.settings")) { prompts.openSettings() }
+
+    private fun warn(@Nls title: String, @Nls content: String) {
+        notify(title, content, NotificationType.WARNING)
+    }
 
     private fun notify(@Nls title: String, @Nls content: String, type: NotificationType) {
         create(title, content, type).notify(project)
@@ -117,6 +123,6 @@ class CfcNotifier(private val project: Project) {
 
     private companion object {
         const val SEPARATOR = " · "
-        const val MAX_LISTED_SKIPPED = 5
+        const val MAX_LISTED = 5
     }
 }

@@ -8,7 +8,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import com.intellij.util.xmlb.XmlSerializerUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
-import io.github.srcdbgr.cfc.context.ContextFilters
+import io.github.srcdbgr.cfc.client.model.CfcFilters
 
 /**
  * The settings of the plugin (Settings | Tools | cfc), for the application.
@@ -16,6 +16,8 @@ import io.github.srcdbgr.cfc.context.ContextFilters
  * They are the defaults: the actions of the Project view run with them, and a project whose tool
  * window was never used starts from them ([defaultFilters]). The path of the executable belongs
  * to this machine, so the settings do not roam.
+ *
+ * This is the state alone; the page that edits it is `settings.ui.CfcConfigurable`.
  */
 @Service(Service.Level.APP)
 @State(name = "CfcSettings", storages = [Storage("cfc.xml", roamingType = RoamingType.DISABLED)])
@@ -33,7 +35,7 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
 
         @JvmField var includeTree: Boolean = true
 
-        /** Patterns (gitignore syntax) every run ignores, one per line. */
+        /** Patterns (gitignore syntax) every scan ignores, one per line. */
         @JvmField var alwaysIgnore: String = DEFAULT_ALWAYS_IGNORE
     }
 
@@ -83,14 +85,18 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
         }
 
     /** The filters a run has when nobody chose any: no filter, the default layout. */
-    fun defaultFilters(): ContextFilters =
-        ContextFilters(format = defaultFormat, respectGitignore = respectGitignore, includeTree = includeTree)
+    fun defaultFilters(): CfcFilters =
+        CfcFilters(format = defaultFormat, respectIgnoreFiles = respectGitignore, includeTree = includeTree)
 
     companion object {
         const val DEFAULT_MAX_CLIPBOARD_BYTES: Long = 8L * 1024 * 1024
 
-        /** cfc scans hidden files, and the repository itself is never context. */
-        const val DEFAULT_ALWAYS_IGNORE: String = ".git/"
+        /**
+         * A cfc may scan hidden files, and the data of a repository is never context. Without a
+         * slash, so that the `.git` file of a work tree or a submodule is covered as well. A cfc
+         * that leaves `.git` out by itself makes the pattern redundant, not wrong.
+         */
+        const val DEFAULT_ALWAYS_IGNORE: String = ".git"
 
         fun getInstance(): CfcSettings = service()
     }
