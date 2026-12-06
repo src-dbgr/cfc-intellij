@@ -1,9 +1,11 @@
 package io.github.srcdbgr.cfc.context
 
 import io.github.srcdbgr.cfc.client.CfcClient
-import io.github.srcdbgr.cfc.client.CfcExecutor
-import io.github.srcdbgr.cfc.client.VerifiedBinary
 import io.github.srcdbgr.cfc.client.args.CfcInvocation
+import io.github.srcdbgr.cfc.client.binary.VerifiedBinary
+import io.github.srcdbgr.cfc.client.exec.CfcExecutor
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
+import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
@@ -12,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Path
@@ -19,117 +22,245 @@ import java.nio.file.Path
 /** How a request becomes cfc invocations; cfc itself is a fake that answers with real outputs. */
 class ContextGeneratorTest {
     private val root = Path.of("/work/project")
+
+    /** The answers of the fake cfc; a test replaces what it needs another answer for. */
+    private var planOutput = Fixtures.text("plan.json")
+    private var concatOutput = Fixtures.text("concat-file.json")
     private val runner = FakeProcessRunner { invocation ->
-        FakeProcessRunner.Answer(0, Fixtures.text(if (invocation.arguments.first() == "plan") "plan.json" else "concat-file.json"))
+        FakeProcessRunner.Answer(0, if (invocation.arguments.first() == "plan") planOutput else concatOutput)
     }
-    private val binary = VerifiedBinary(Path.of("/opt/cfc"), bundled = false, VersionInfo(1, "0.6.0", emptySet(), emptySet(), emptySet(), emptySet()))
-    private val generator = ContextGenerator(CfcClient({ binary }, CfcExecutor(runner)))
+
+    private fun generator(vararg features: String): ContextGenerator {
+        val version = VersionInfo(1, "0.0.0", emptySet(), emptySet(), emptySet(), CfcCapabilities.REQUIRED + features)
+        return ContextGenerator(CfcClient({ VerifiedBinary(Path.of("/opt/cfc"), bundled = false, version) }, CfcExecutor(runner)))
+    }
+
+    /** A cfc as 0.6.0 is: none of the later abilities. */
+    private val generator = generator()
 
     private val invocations: List<CfcInvocation> get() = runner.calls.map { it.invocation }
+    private val commands: List<String> get() = invocations.map { it.arguments.first() }
 
-    private fun files(invocation: CfcInvocation): List<String>? =
+    private fun named(invocation: CfcInvocation): List<String>? =
         invocation.stdin?.toString(Charsets.UTF_8)?.split('\u0000')?.filter { it.isNotEmpty() }
 
+    private fun selection(files: List<String> = emptyList(), directories: List<String> = emptyList(), filters: CfcFilters = CfcFilters()) =
+        ContextRequest(ContextScope.Selection(root, files, directories), filters)
+
+    private val wholeRoot = ContextRequest(ContextScope.Directory(root), CfcFilters())
+
+    // --- a directory as a whole ------------------------------------------------------------------
+
     @Test
-    fun `a directory is one run without a selection`() = runBlocking<Unit> {
-        generator.measure(ContextRequest(ContextScope.Directory(root), ContextFilters()))
+    fun `a directory is one run without a selection, with its tree`() = runBlocking<Unit> {
+        generator.measure(wholeRoot)
 
         val invocation = invocations.single()
         assertEquals("concat", invocation.arguments.first())
         assertNull(invocation.stdin)
+        assertFalse("--no-tree" in invocation.arguments)
         assertEquals(root.toString(), invocation.arguments.last())
     }
 
+    // --- a selection, with a cfc that takes files only -------------------------------------------
+
     @Test
     fun `selected files are handed over as they are, without asking cfc first`() = runBlocking<Unit> {
-        generator.measure(ContextRequest(ContextScope.Selection(root, listOf("src/main.rs", "debug.log"), emptyList()), ContextFilters()))
+        generator.measure(selection(files = listOf("src/main.rs", "debug.log")))
 
-        assertEquals(listOf("src/main.rs", "debug.log"), files(invocations.single()))
+        assertEquals(listOf("src/main.rs", "debug.log"), named(invocations.single()))
     }
 
     @Test
     fun `selected folders are resolved by a plan of cfc, and only what lies below them is kept`() = runBlocking<Unit> {
-        // The plan of the fixture: .gitignore, big.txt, docs/guide.md, logo.png, src/main.rs, src/sub/a.txt
-        val scope = ContextScope.Selection(root, files = listOf("big.txt"), directories = listOf("src"))
+        // The plan of the fixture: .gitignore, big.txt, docs/guide.md, logo.png (left out), src/main.rs, src/sub/a.txt
+        generator.measure(selection(files = listOf("big.txt"), directories = listOf("src")))
 
-        generator.measure(ContextRequest(scope, ContextFilters()))
-
-        assertEquals(listOf("plan", "concat"), invocations.map { it.arguments.first() })
+        assertEquals(listOf("plan", "concat"), commands)
         assertNull("the plan is one of the whole root", invocations[0].stdin)
-        assertEquals(listOf("big.txt", "src/main.rs", "src/sub/a.txt"), files(invocations[1]))
+        assertEquals(listOf("big.txt", "src/main.rs", "src/sub/a.txt"), named(invocations[1]))
+    }
+
+    @Test
+    fun `a file the plan leaves out is not named, so it gets no marker in the document`() = runBlocking<Unit> {
+        // As if src/main.rs were beyond the size limit: listed by the plan, but not for the document.
+        val listed = "\"relative_path\":\"src/main.rs\",\"display_path\":\"project/src/main.rs\",\"size\":13,"
+        planOutput = planOutput.replace(
+            "$listed\"in_document\":true,\"skipped\":null",
+            "$listed\"in_document\":false,\"skipped\":{\"reason\":\"too_large\",\"size\":13}",
+        )
+        assertTrue(planOutput.contains("too_large"))
+
+        generator.measure(selection(directories = listOf("src")))
+
+        assertEquals(listOf("src/sub/a.txt"), named(invocations.last()))
     }
 
     @Test
     fun `a folder is matched by its whole name, at any depth`() = runBlocking<Unit> {
         // "src/s" is no prefix of "src/sub/a.txt" as a path, and "sub" alone is not "src/sub".
-        generator.measure(ContextRequest(ContextScope.Selection(root, emptyList(), listOf("src/s", "sub", "doc")), ContextFilters()))
-        assertEquals(emptyList<String>(), files(invocations.last()))
+        generator.measure(selection(directories = listOf("src/s", "sub", "doc")))
+        assertEquals(emptyList<String>(), named(invocations.last()))
 
-        generator.measure(ContextRequest(ContextScope.Selection(root, emptyList(), listOf("src/sub")), ContextFilters()))
-        assertEquals(listOf("src/sub/a.txt"), files(invocations.last()))
+        generator.measure(selection(directories = listOf("src/sub")))
+        assertEquals(listOf("src/sub/a.txt"), named(invocations.last()))
     }
 
     @Test
     fun `a file that is selected and lies below a selected folder is named once`() = runBlocking<Unit> {
-        val scope = ContextScope.Selection(root, files = listOf("src/main.rs"), directories = listOf("src"))
+        generator.measure(selection(files = listOf("src/main.rs"), directories = listOf("src")))
 
-        generator.measure(ContextRequest(scope, ContextFilters()))
-
-        assertEquals(listOf("src/main.rs", "src/sub/a.txt"), files(invocations.last()))
+        assertEquals(listOf("src/main.rs", "src/sub/a.txt"), named(invocations.last()))
     }
 
     @Test
     fun `the plan that resolves the folders and the run have the same filters`() = runBlocking<Unit> {
-        val filters = ContextFilters(
+        val filters = CfcFilters(
             format = CfcFormat.XML,
             extensions = listOf("rs"),
             ignorePatterns = listOf("target/"),
             contentContains = "main",
-            respectGitignore = false,
+            respectIgnoreFiles = false,
             maxFileSizeBytes = 2048,
-            includeTree = false,
         )
 
-        generator.measure(ContextRequest(ContextScope.Selection(root, emptyList(), listOf("src")), filters, alwaysIgnore = listOf(".git/")))
+        generator.measure(ContextRequest(ContextScope.Selection(root, emptyList(), listOf("src")), filters, alwaysIgnore = listOf(".git")))
 
-        val shared = listOf("--format=xml", "--ext=rs", "--ignore=.git/", "--ignore=target/", "--grep=main", "--no-ignore-files", "--max-file-size=2048", "--no-tree")
+        val shared = listOf("--format=xml", "--ext=rs", "--ignore=.git", "--ignore=target/", "--grep=main", "--no-ignore-files", "--max-file-size=2048")
+        assertEquals(2, invocations.size)
         invocations.forEach { assertTrue("${it.arguments}", it.arguments.containsAll(shared)) }
     }
 
+    // --- the tree --------------------------------------------------------------------------------
+
     @Test
-    fun `the patterns that are always ignored come on top of the filters, each once`() = runBlocking<Unit> {
-        val request = ContextRequest(ContextScope.Directory(root), ContextFilters(ignorePatterns = listOf("build/", ".git/")), alwaysIgnore = listOf(".git/", ".idea/"))
+    fun `a selection gets no tree from a cfc that knows only the tree of its root`() = runBlocking<Unit> {
+        generator.measure(selection(files = listOf("src/main.rs"), filters = CfcFilters(includeTree = true)))
+        generator.measure(selection(directories = listOf("src"), filters = CfcFilters(includeTree = true)))
 
-        generator.preview(request)
-
-        assertEquals(listOf("--ignore=.git/", "--ignore=.idea/", "--ignore=build/"), invocations.single().arguments.filter { it.startsWith("--ignore") })
+        invocations.forEach { invocation ->
+            assertTrue("${invocation.arguments}", "--no-tree" in invocation.arguments)
+            assertFalse("--tree-selection" in invocation.arguments)
+        }
     }
 
     @Test
-    fun `empty texts are no filters`() = runBlocking<Unit> {
-        generator.preview(ContextRequest(ContextScope.Directory(root), ContextFilters(nameContains = "", contentContains = "")))
+    fun `a selection gets the tree of the selection from a cfc that can restrict it`() = runBlocking<Unit> {
+        generator(CfcCapabilities.TREE_SELECTION).measure(selection(files = listOf("src/main.rs")))
 
-        assertFalse(invocations.single().arguments.any { it.startsWith("--name") || it.startsWith("--grep") })
+        val arguments = invocations.single().arguments
+        assertTrue("--tree-selection" in arguments)
+        assertFalse("--no-tree" in arguments)
+    }
+
+    @Test
+    fun `no tree stays no tree, whatever cfc can do`() = runBlocking<Unit> {
+        generator(CfcCapabilities.TREE_SELECTION).measure(selection(files = listOf("a"), filters = CfcFilters(includeTree = false)))
+
+        val arguments = invocations.single().arguments
+        assertTrue("--no-tree" in arguments)
+        assertFalse("--tree-selection" in arguments)
+    }
+
+    // --- a selection, with a cfc that takes directories ------------------------------------------
+
+    @Test
+    fun `a cfc that takes directories is handed them as they are, in one run`() = runBlocking<Unit> {
+        generator(CfcCapabilities.DIRECTORIES_IN_FILES).measure(selection(files = listOf("big.txt"), directories = listOf("src", "docs")))
+
+        assertEquals(listOf("concat"), commands)
+        assertEquals(listOf("big.txt", "src", "docs"), named(invocations.single()))
+    }
+
+    // --- nothing to embed ------------------------------------------------------------------------
+
+    @Test
+    fun `folders that hold no file for a document are not made a document of`() {
+        // The plan lists nothing below "build": as for a folder an ignore file names.
+        val nothing = selection(directories = listOf("build"))
+
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(nothing, maxOutputBytes = null) } }
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(nothing, Path.of("/work/out.txt")) } }
+
+        assertEquals("only the plans that resolved the folder ran", listOf("plan", "plan"), commands)
+    }
+
+    @Test
+    fun `a preview and a count of nothing are still answered, with nothing`() = runBlocking<Unit> {
+        generator.preview(selection(directories = listOf("build")))
+
+        assertEquals(listOf("plan", "plan"), commands)
+        assertEquals(emptyList<String>(), named(invocations.last()))
+    }
+
+    @Test
+    fun `a file is not written if the run would select nothing`() {
+        planOutput = planOutput.replace("\"selected\":5", "\"selected\":0")
+
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, Path.of("/work/out.txt")) } }
+        assertThrows(NothingToEmbedException::class.java) {
+            runBlocking { generator.save(selection(files = listOf("a.txt"), filters = CfcFilters(extensions = listOf("rs"))), Path.of("/work/out.txt")) }
+        }
+
+        assertEquals("cfc was asked what it would select, and not to write", listOf("plan", "plan"), commands)
+    }
+
+    @Test
+    fun `a file is written after cfc said that there is something to write`() = runBlocking<Unit> {
+        generator.save(wholeRoot, Path.of("/work/out.txt"))
+
+        assertEquals(listOf("plan", "concat"), commands)
+    }
+
+    @Test
+    fun `folders that were resolved to files need no second question`() = runBlocking<Unit> {
+        generator.save(selection(directories = listOf("src")), Path.of("/work/out.txt"))
+
+        assertEquals(listOf("plan", "concat"), commands)
+    }
+
+    @Test
+    fun `a document that holds the content of no file is not handed out`() {
+        concatOutput = Fixtures.text("concat-document.json").replace(Regex("\"embedded\":\\d+"), "\"embedded\":0")
+
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(wholeRoot, maxOutputBytes = null) } }
+    }
+
+    // --- the use cases ---------------------------------------------------------------------------
+
+    @Test
+    fun `the patterns that are always ignored come on top of the filters, each once`() = runBlocking<Unit> {
+        val request = ContextRequest(ContextScope.Directory(root), CfcFilters(ignorePatterns = listOf("build/", ".git")), alwaysIgnore = listOf(".git", ".idea/"))
+
+        generator.preview(request)
+
+        assertEquals(listOf("--ignore=.git", "--ignore=.idea/", "--ignore=build/"), invocations.single().arguments.filter { it.startsWith("--ignore") })
     }
 
     @Test
     fun `each use case is the cfc run it stands for`() = runBlocking<Unit> {
-        val request = ContextRequest(ContextScope.Directory(root), ContextFilters())
         val output = Path.of("/work/out.txt")
+        concatOutput = Fixtures.text("concat-document.json")
 
-        generator.preview(request)
-        generator.measure(request)
-        generator.render(request, maxOutputBytes = 1000)
-        generator.render(request, maxOutputBytes = null)
-        generator.save(request, output)
+        generator.preview(wholeRoot)
+        generator.measure(wholeRoot)
+        generator.render(wholeRoot, maxOutputBytes = 1000)
+        generator.save(wholeRoot, output)
 
-        val (preview, measure, limited, unlimited, save) = invocations.map { it.arguments }
+        val (preview, measure, render, _, save) = invocations.map { it.arguments }
         assertEquals("plan", preview.first())
         assertFalse(measure.any { it == "--include-document" || it.startsWith("--output") })
-        assertTrue(limited.containsAll(listOf("--include-document", "--tokens", "--max-output=1000")))
-        assertFalse(unlimited.any { it.startsWith("--max-output") })
+        assertTrue(render.containsAll(listOf("--include-document", "--tokens", "--max-output=1000")))
         assertTrue(save.containsAll(listOf("--output=$output", "--tokens")))
         assertFalse("a file has no size limit", save.any { it.startsWith("--max-output") })
         assertTrue("the tokens are always counted", measure.contains("--tokens"))
+    }
+
+    @Test
+    fun `a result lists what its use needs, not every file`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("concat-document.json")
+
+        assertEquals(6, generator.preview(wholeRoot).files.size)
+        assertEquals(listOf("project/logo.png"), generator.render(wholeRoot, maxOutputBytes = null).files.map { it.displayPath })
     }
 }

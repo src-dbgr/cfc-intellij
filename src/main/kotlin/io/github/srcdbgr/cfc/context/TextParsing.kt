@@ -30,9 +30,17 @@ object SizeText {
     }
 }
 
-/** A list in one text field: its items are separated by commas or line ends; blanks around an item do not count. */
+/**
+ * A list in one text field: its items are separated by commas or line ends; blanks around an item
+ * do not count.
+ *
+ * A comma that belongs to an item is written `\,`, and stays written so in the item: the items are
+ * patterns in gitignore syntax, where a backslash before a character means that character.
+ */
 object ListText {
-    fun parse(text: String): List<String> = text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+    private val SEPARATOR = Regex("""(?<!\\),|\n""")
+
+    fun parse(text: String): List<String> = text.split(SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
 
     fun format(items: List<String>): String = items.joinToString(", ")
 }
