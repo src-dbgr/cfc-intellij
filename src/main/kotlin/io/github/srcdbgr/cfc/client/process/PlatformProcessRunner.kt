@@ -34,7 +34,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * **Ending a process** (the caller was cancelled, or the output is not what was expected) asks it
  * to end the way cfc cancels cleanly, waits [gracePeriod], kills it, and waits [killPeriod]; no
- * wait is without a limit. cfc answers the request by ending its run, removing its temporary file
+ * wait is without a limit, and none is for more than the process itself. cfc answers the request by ending its run, removing its temporary file
  * and exiting with 130; if a process that was made to end exited in another way, the observer is
  * told. The request is made without touching the standard input of the process (see [stop]):
  *
@@ -92,11 +92,11 @@ class PlatformProcessRunner(
             // Output that is not what was expected: nobody is going to read the rest, so the process is not let run
             // on. And a process whose output was read is given a moment to end, not for ever.
             val exitCode = (if (read.isSuccess) withTimeoutOrNull(gracePeriod) { watcher.exitCode.await() } else null)
-                ?: stop(handler, watcher, stdout, observer)
+                ?: stop(handler, stdout, observer)
                 ?: throw CfcProtocolException("$executable did not end, also not after it was killed")
             ProcessResult(exitCode, read, watcher.stderr())
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { stop(handler, watcher, stdout, observer) }
+            withContext(NonCancellable) { stop(handler, stdout, observer) }
             throw e
         } finally {
             pipes.cancel()
@@ -128,18 +128,30 @@ class PlatformProcessRunner(
      * directly. (`ProcessHandler.destroyProcess` flushes the stream first, which is why it is not
      * used.)
      *
+     * A process has ended when it has exited, and that is what is waited for here: not the end of
+     * its output, which the handler waits for before it reports the end. The two differ where the
+     * process started another that outlives it and holds its pipes open (cfc starts none; a script
+     * that stands in for it may, and a process started in the moment the request is made is not
+     * among those that are signalled). Nobody reads that output any more, so nobody waits for it.
+     *
      * @return the exit code, or `null` if the process did not end even after it was killed
      */
-    private suspend fun stop(handler: CfcProcessHandler, watcher: ProcessWatcher, stdout: ChunkPipe, observer: ProcessObserver): Int? {
+    private suspend fun stop(handler: CfcProcessHandler, stdout: ChunkPipe, observer: ProcessObserver): Int? {
         val process = handler.process
         val pid = process.pid()
         stdout.discard() // whatever it still writes is not waited for by anybody
+        // It ended by itself, and only its output did not: there is nobody to ask, and nobody was killed.
+        if (!process.isAlive) return process.exitValue()
+        // The exit of the process itself. (Not the future of the JDK awaited directly: a wait that runs out
+        // would cancel it, and the second wait would have nothing to wait for.)
+        val exited = CompletableDeferred<Int>()
+        process.onExit().thenAccept { exited.complete(it.exitValue()) }
         handler.askToEnd()
-        val exitCode = withTimeoutOrNull(gracePeriod) { watcher.exitCode.await() } ?: run {
-            // With its descendants: what a wrapper script started holds the pipes of the process open.
+        val exitCode = withTimeoutOrNull(gracePeriod) { exited.await() } ?: run {
+            // With its descendants: they are not to run on when the process they belong to was killed.
             process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly)
             process.toHandle().destroyForcibly()
-            withTimeoutOrNull(killPeriod) { watcher.exitCode.await() }
+            withTimeoutOrNull(killPeriod) { exited.await() }
         }
         when (exitCode) {
             null -> LOG.warn("cfc (pid $pid) did not end within $killPeriod after it was killed; no longer waiting for it")
