@@ -45,4 +45,10 @@ class TextParsingTest {
         assertEquals("src/, *.md", ListText.format(listOf("src/", "*.md")))
         assertEquals(listOf("src/", "*.md"), ListText.parse(ListText.format(listOf("src/", "*.md"))))
     }
+
+    @Test
+    fun `a comma that belongs to a pattern is written with a backslash, as gitignore syntax has it`() {
+        assertEquals(listOf("""notes\, drafts/""", "*.md"), ListText.parse("""notes\, drafts/, *.md"""))
+        assertEquals(listOf("""a\,b"""), ListText.parse(ListText.format(listOf("""a\,b"""))))
+    }
 }
