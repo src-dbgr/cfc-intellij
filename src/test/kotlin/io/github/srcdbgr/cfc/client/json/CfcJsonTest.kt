@@ -17,8 +17,10 @@ import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.TokenCount
 import io.github.srcdbgr.cfc.client.model.VersionInfo
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.testing.Fixtures
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -143,7 +145,8 @@ class CfcJsonTest {
         assertEquals(
             listOf(
                 CfcWarning(
-                    kind = "output_in_project",
+                    kind = WarningKind.OUTPUT_IN_PROJECT,
+                    wireKind = "output_in_project",
                     message = "The output file is a file of the project and was left out of the document: /work/project/context.txt",
                     path = "/work/project/context.txt",
                 ),
@@ -175,7 +178,8 @@ class CfcJsonTest {
             assertTrue(fixture, error.message.isNotBlank())
         }
         // `internal` cannot be provoked; every other kind of docs/cli.md has a fixture.
-        assertEquals(CfcErrorKind.entries.toSet() - CfcErrorKind.INTERNAL - CfcErrorKind.UNKNOWN, fixtures.keys)
+        // `vcs_metadata` is reported only by a run that keeps to its project (the MCP server), which the plugin never makes.
+        assertEquals(CfcErrorKind.entries.toSet() - CfcErrorKind.INTERNAL - CfcErrorKind.VCS_METADATA - CfcErrorKind.UNKNOWN, fixtures.keys)
         assertEquals(CfcErrorKind.INTERNAL, CfcErrorKind.fromWireName("internal"))
     }
 
@@ -233,7 +237,10 @@ class CfcJsonTest {
         assertEquals("yaml", result.format)
         assertEquals("o200k_base", result.tokens?.encoding)
         assertEquals(Skipped(SkipReason.OTHER, "quarantined"), result.files.single().skipped)
-        assertEquals("new_warning", result.warnings.single().kind)
+        assertEquals(WarningKind.OTHER, result.warnings.single().kind)
+        assertEquals("new_warning", result.warnings.single().wireKind)
+        assertEquals(SkipReason.VCS_METADATA, SkipReason.fromWireName("vcs_metadata"))
+        assertEquals(CfcErrorKind.VCS_METADATA, CfcErrorKind.fromWireName("vcs_metadata"))
     }
 
     @Test
@@ -436,5 +443,31 @@ class CfcJsonTest {
         assertEquals(0, result.embeddedCount)
         assertEquals(listOf("project/target"), result.skippedFiles.map { it.displayPath })
         assertEquals(SkipReason.IGNORED, result.files.single().skipped?.reason)
+    }
+
+    @Test
+    fun `a plan and a run say so when an ignore file above the root hides everything`() {
+        val expected = CfcWarning(
+            kind = WarningKind.IGNORED_FROM_ABOVE,
+            wireKind = "ignored_from_above",
+            message = "Every entry of the project is hidden by an ignore file above it, which git applies to a directory of its repository: " +
+                "/work/above/.gitignore. Without the ignore files the entries are listed.",
+            path = "/work/above/.gitignore",
+        )
+
+        val plan = result(plan, "next-plan-ignored-from-above.json")
+        val run = result(concat, "next-concat-ignored-from-above.json")
+
+        assertEquals(listOf(expected), plan.warnings)
+        assertEquals(0, plan.selectedCount)
+        assertEquals(listOf(expected), run.warnings)
+        assertEquals(0, run.embeddedCount)
+    }
+
+    @Test
+    fun `a plan of a cfc from before plans had warnings has none`() {
+        assertFalse(Fixtures.text("plan.json").contains("warnings"))
+        assertEquals(emptyList<CfcWarning>(), result(plan, "plan.json").warnings)
+        assertEquals(emptyList<CfcWarning>(), result(plan, "next-plan-directories.json").warnings)
     }
 }

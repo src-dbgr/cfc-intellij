@@ -22,6 +22,7 @@ import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.TokenCount
 import io.github.srcdbgr.cfc.client.model.VersionInfo
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import java.io.IOException
 import java.io.Reader
 import java.io.StringReader
@@ -193,8 +194,7 @@ object CfcJson {
             embeddedCount = counts.int("embedded"),
             skippedCount = counts.int("skipped"),
             files = files(fields),
-            // `warnings` was added within schema version 1: a cfc from before has none.
-            warnings = if (present("warnings") != null) objects("warnings").map(::warning) else emptyList(),
+            warnings = warnings(this),
             document = stringOrNull("document"),
         )
     }
@@ -209,8 +209,13 @@ object CfcJson {
             selectedCount = counts.int("selected"),
             leftOutCount = counts.int("left_out"),
             files = files(fields),
+            warnings = warnings(this),
         )
     }
+
+    /** `warnings` was added within schema version 1, to `concat` first and to `plan` later: a cfc from before has none. */
+    private fun warnings(root: JsonObject): List<CfcWarning> =
+        if (root.present("warnings") != null) root.objects("warnings").map(::warning) else emptyList()
 
     private fun version(root: JsonObject): VersionInfo = VersionInfo(
         schemaVersion = root.int("schema_version"),
@@ -242,8 +247,10 @@ object CfcJson {
 
     private fun tokenCount(tokens: JsonObject): TokenCount = TokenCount(tokens.string("encoding"), tokens.long("count"))
 
-    private fun warning(warning: JsonObject): CfcWarning =
-        CfcWarning(kind = warning.string("kind"), message = warning.string("message"), path = warning.stringOrNull("path"))
+    private fun warning(warning: JsonObject): CfcWarning {
+        val kind = warning.string("kind")
+        return CfcWarning(WarningKind.fromWireName(kind), kind, message = warning.string("message"), path = warning.stringOrNull("path"))
+    }
 
     private fun error(error: JsonObject): CfcError {
         val kind = error.string("kind")

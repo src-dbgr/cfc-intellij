@@ -2,6 +2,7 @@ package io.github.srcdbgr.cfc.client.json
 
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.testing.Fixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,7 +29,7 @@ class ProgressParsingTest {
     fun `a warning`() {
         val warning = (events("progress-warning.ndjson").first() as ProgressEvent.Warning).warning
 
-        assertEquals("output_in_project", warning.kind)
+        assertEquals(WarningKind.OUTPUT_IN_PROJECT, warning.kind)
         assertEquals("/work/project/context.txt", warning.path)
     }
 

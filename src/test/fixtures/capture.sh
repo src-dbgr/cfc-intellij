@@ -56,6 +56,13 @@ if $NEXT; then
   save next-plan-directories.json 1 bash -c 'printf "src\0docs/guide.md\0target\0.git\0" | "$0" plan "$1" --json --tree=selection --files-from - --null' "$CFC" "$P"
   # Nothing but what the scan does not list: a document without the content of any file.
   save next-concat-ignored.json 1 bash -c 'printf "target\0" | "$0" concat "$1" --json --no-tree --files-from - --null --timestamp 2026-01-01T00:00:00Z' "$CFC" "$P"
+  # A project in a repository whose ignore file hides everything below it: nothing to embed, and the reason.
+  mkdir -p "$WORK/above/.git" "$WORK/above/inner/src"
+  printf 'ref: refs/heads/main\n' > "$WORK/above/.git/HEAD"
+  printf '*\n' > "$WORK/above/.gitignore"
+  printf 'fn main() {}\n' > "$WORK/above/inner/src/main.rs"
+  save next-plan-ignored-from-above.json 1 "$CFC" plan "$WORK/above/inner" --json
+  save next-concat-ignored-from-above.json 1 "$CFC" concat "$WORK/above/inner" --json --no-tree "${T[@]}"
   exit 0
 fi
 
