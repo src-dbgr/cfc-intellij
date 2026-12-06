@@ -107,6 +107,9 @@ changelog {
     repositoryUrl = "https://github.com/src-dbgr/cfc-intellij"
 }
 
+/** The Marketplace channel of a version: the name of its pre-release part (`0.2.0-beta.1` gives `beta`), else `default`. */
+fun releaseChannel(version: String): String = version.substringAfter('-', "").substringBefore('.').ifEmpty { "default" }
+
 intellijPlatform {
     // Nothing to instrument: the plugin is Kotlin only (its nullability is checked by the compiler) and has no UI forms.
     instrumentCode = false
@@ -128,6 +131,22 @@ intellijPlatform {
                 Changelog.OutputType.HTML,
             )
         }
+    }
+
+    // Signing and publishing take what they need from the environment, and from nowhere else: no key, no
+    // certificate and no token is ever in the repository or in a Gradle property (docs/publishing.md).
+    // The key and the certificate are given as their files are, with their line ends.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+        // The channel follows from the version: 0.2.0 goes to the default (stable) channel, a pre-release
+        // such as 0.2.0-beta.1 to the channel of its name ("beta"), which only those see who added it.
+        channels = providers.gradleProperty("pluginVersion").map { listOf(releaseChannel(it)) }
     }
 
     pluginVerification {
@@ -166,6 +185,18 @@ providers.gradleProperty("localIdePath").orNull?.let { path ->
 }
 
 tasks {
+    // Without a key there is nothing to sign with: a build on a machine that has none (every build but a
+    // release) is not to fail for it. The release workflow checks that the key is there before it gets here.
+    signPlugin {
+        val certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        onlyIf("CERTIFICATE_CHAIN is set (see docs/publishing.md)") { certificateChain.isPresent }
+    }
+
+    // What is verified is what was just signed.
+    verifyPluginSignature {
+        dependsOn(signPlugin)
+    }
+
     // Every sandbox (the one that is zipped, the one of runIde, the one the tests load the plugin from) gets
     // <plugin>/bin/<target>/{cfc, LICENSE, cl100k_base.vocab.LICENSE}: beside lib/, not inside a jar, so that
     // the executable can be run where it lies.
