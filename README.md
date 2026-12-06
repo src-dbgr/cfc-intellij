@@ -8,8 +8,9 @@ Concatenator), a command-line tool that ships with the plugin. The plugin runs `
 and implements none of its logic: which files are taken, how they are decoded and what a document
 looks like is decided by `cfc`, in the IDE exactly as at a shell.
 
-<!-- Screenshots: docs/screenshots/context-menu.png, docs/screenshots/tool-window.png, docs/screenshots/settings.png -->
-> _Screenshots to come: the context menu, the tool window, the settings page._
+| Copy a selection | What was copied | Narrow it down first |
+| --- | --- | --- |
+| ![Copy as LLM Context in the context menu of the Project view](docs/screenshots/context-menu.png) | ![The notification after copying: files, size and tokens](docs/screenshots/notification.png) | ![The LLM Context tool window with a preview of the files](docs/screenshots/tool-window.png) |
 
 ## What it does
 
