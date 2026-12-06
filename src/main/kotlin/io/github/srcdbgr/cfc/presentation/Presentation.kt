@@ -49,48 +49,82 @@ object Presentation {
     @NlsSafe
     fun count(number: Long): String = NumberFormat.getIntegerInstance().format(number)
 
-    @Nls
-    fun skipReason(skipped: Skipped): String = when (skipped.reason) {
-        SkipReason.BINARY -> CfcBundle.message("skip.binary")
-        SkipReason.TOO_LARGE -> skipped.size?.let { CfcBundle.message("skip.too.large.size", size(it)) } ?: CfcBundle.message("skip.too.large")
-        SkipReason.UNREADABLE -> skipped.message?.let { CfcBundle.message("skip.unreadable.message", it) } ?: CfcBundle.message("skip.unreadable")
-        SkipReason.DIRECTORY -> CfcBundle.message("skip.directory")
-        SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.link.out.of.project")
-        SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.special.file")
-        SkipReason.IGNORED -> CfcBundle.message("skip.ignored")
-        SkipReason.VCS_METADATA -> CfcBundle.message("skip.vcs.metadata")
-        SkipReason.OTHER -> skipped.wireReason
+    /** A thing said twice: in a word or two, for a list or a narrow column, and in full, for a tooltip. */
+    private class Words(@Nls val short: String, @Nls val long: String)
+
+    /**
+     * Why the content of a file is not in the document. The one table from a reason to its texts:
+     * a reason that is added to the model does not compile until it has both.
+     */
+    private fun words(skipped: Skipped): Words = when (skipped.reason) {
+        SkipReason.BINARY -> Words(CfcBundle.message("skip.short.binary"), CfcBundle.message("skip.binary"))
+        SkipReason.TOO_LARGE -> Words(
+            CfcBundle.message("skip.short.too.large"),
+            skipped.size?.let { CfcBundle.message("skip.too.large.size", size(it)) } ?: CfcBundle.message("skip.too.large"),
+        )
+        SkipReason.UNREADABLE -> Words(
+            CfcBundle.message("skip.short.unreadable"),
+            skipped.message?.let { CfcBundle.message("skip.unreadable.message", it) } ?: CfcBundle.message("skip.unreadable"),
+        )
+        SkipReason.DIRECTORY -> Words(CfcBundle.message("skip.short.directory"), CfcBundle.message("skip.directory"))
+        SkipReason.LINK_OUT_OF_PROJECT -> Words(CfcBundle.message("skip.short.link.out.of.project"), CfcBundle.message("skip.link.out.of.project"))
+        SkipReason.SPECIAL_FILE -> Words(CfcBundle.message("skip.short.special.file"), CfcBundle.message("skip.special.file"))
+        SkipReason.VCS_METADATA -> Words(CfcBundle.message("skip.short.vcs.metadata"), CfcBundle.message("skip.vcs.metadata"))
+        SkipReason.IGNORED -> Words(CfcBundle.message("skip.short.ignored"), CfcBundle.message("skip.ignored"))
+        SkipReason.OTHER -> Words(skipped.wireReason, skipped.wireReason)
     }
 
-    /** Why the content of a file is not in the document, in a word or two: for a list or a narrow column. */
-    @Nls
-    fun skipReasonShort(skipped: Skipped): String = when (skipped.reason) {
-        SkipReason.BINARY -> CfcBundle.message("skip.short.binary")
-        SkipReason.TOO_LARGE -> CfcBundle.message("skip.short.too.large")
-        SkipReason.UNREADABLE -> CfcBundle.message("skip.short.unreadable")
-        SkipReason.DIRECTORY -> CfcBundle.message("skip.short.directory")
-        SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.short.link.out.of.project")
-        SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.short.special.file")
-        SkipReason.VCS_METADATA -> CfcBundle.message("skip.short.vcs.metadata")
-        SkipReason.IGNORED -> CfcBundle.message("skip.short.ignored")
-        SkipReason.OTHER -> skipped.wireReason
+    /** Whether a file is in the document, and if not, why: the one table for the status of a file. */
+    private fun words(file: FileEntry): Words {
+        val reason = file.skipped?.let(::words) ?: return Words(CfcBundle.message("status.embedded"), CfcBundle.message("status.in.document"))
+        return Words(CfcBundle.message("status.skipped.short", reason.short), CfcBundle.message("status.skipped", reason.long))
     }
+
+    /** Why the content of a file is not in the document, in full. */
+    @Nls
+    fun skipReason(skipped: Skipped): String = words(skipped).long
+
+    /** Why the content of a file is not in the document, in a word or two. */
+    @Nls
+    fun skipReasonShort(skipped: Skipped): String = words(skipped).short
+
+    /** `In document`, or why not, in full. */
+    @Nls
+    fun status(file: FileEntry): String = words(file).long
 
     /** `embedded`, or `skipped:` and why, in a word or two. */
     @Nls
-    fun statusShort(file: FileEntry): String =
-        file.skipped?.let { CfcBundle.message("status.skipped.short", skipReasonShort(it)) } ?: CfcBundle.message("status.embedded")
+    fun statusShort(file: FileEntry): String = words(file).short
 
     /** A path as a person names it: below the home directory, from `~`. */
     @NlsSafe
     fun path(path: String): String = FileUtil.getLocationRelativeToUserHome(path)
 
-    /** `In document`, or why not, in full. */
-    @Nls
-    fun status(file: FileEntry): String {
-        val skipped = file.skipped ?: return CfcBundle.message("status.in.document")
-        return CfcBundle.message("status.skipped", skipReason(skipped))
+    /**
+     * A name or a path for a place with little room: at most [maxLength] characters, the middle
+     * left out where it is longer (`~/…/project/target`), so that where it begins and what it ends
+     * with can still be read.
+     */
+    @NlsSafe
+    fun brief(text: String, maxLength: Int): String {
+        if (text.length <= maxLength) return text
+        val separator = if ('/' in text || '\\' !in text) '/' else '\\'
+        val names = text.split(separator)
+        // A path: where it begins (~, a drive, the first folder) if that leaves room, and as many of its last
+        // names as fit, whole.
+        if (names.size > 1) {
+            val tails = names.drop(1).asReversed().runningFold("") { kept, name -> separator + name + kept }.drop(1)
+            for (head in listOf(names.first() + separator + ELLIPSIS, ELLIPSIS)) {
+                tails.lastOrNull { head.length + it.length <= maxLength }?.let { return head + it }
+            }
+        }
+        // One long name (or a last name too long to keep whole): its beginning and its end.
+        val last = names.last()
+        val kept = maxLength - 1
+        return last.take(kept - kept / 2) + ELLIPSIS + last.takeLast(kept / 2)
     }
+
+    private const val ELLIPSIS = "…"
 
     /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
     @Nls
