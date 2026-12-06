@@ -58,7 +58,19 @@
             <separator/>
             <action id="io.github.srcdbgr.cfc.CopyAsLlmContext"
                     class="io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction"
-                    icon="io.github.srcdbgr.cfc.CfcIcons.Action"/>
+                    icon="io.github.srcdbgr.cfc.CfcIcons.Action">
+                <!--
+                    Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z. It is the one combination of Ctrl+Alt+Shift and a letter
+                    that no action has in the default keymaps (for Windows, the Linux desktops and macOS) of
+                    IntelliJ IDEA 2025.1, 2025.3, 2026.2 and 2026.3 and of PyCharm 2026.3, with their bundled plugins;
+                    of the other keymaps only "Eclipse (Mac OS X)" uses it. The keymaps for macOS are named as well:
+                    they would take the default one over with Ctrl turned into ⌘ anyway, and so it is there to be read.
+                    "Save LLM Context As…" has none: there is no second combination that is free everywhere.
+                -->
+                <keyboard-shortcut keymap="$default" first-keystroke="control alt shift Z"/>
+                <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt shift Z" replace-all="true"/>
+                <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt shift Z" replace-all="true"/>
+            </action>
             <action id="io.github.srcdbgr.cfc.SaveLlmContextAs"
                     class="io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction"/>
             <separator/>
