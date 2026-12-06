@@ -1,9 +1,12 @@
 package io.github.srcdbgr.cfc.client.binary
 
-import io.github.srcdbgr.cfc.client.CfcExecutor
+import io.github.srcdbgr.cfc.client.args.CfcInvocation
+import io.github.srcdbgr.cfc.client.exec.CfcExecutor
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
 import io.github.srcdbgr.cfc.client.process.CfcProcessRunner
+import io.github.srcdbgr.cfc.client.process.ProcessObserver
+import io.github.srcdbgr.cfc.client.process.ProcessResult
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
 import io.github.srcdbgr.cfc.testing.Fixtures
 import kotlinx.coroutines.delay
@@ -12,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.Reader
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -75,11 +79,26 @@ class CfcBinaryVerifierTest {
     }
 
     @Test
+    fun `a program that writes without end is not runnable, and is not read to its end`() {
+        val endless = "{\"schema_version\":1,\"noise\":\"" + "y".repeat(2_000_000)
+
+        assertTrue(problem(0, endless) is BinaryProblem.NotRunnable)
+        assertTrue(problem(0, "y\n".repeat(1_000_000)) is BinaryProblem.NotRunnable)
+    }
+
+    @Test
     fun `a program that does not answer is given up on`() {
         val hanging = CfcExecutor(
-            CfcProcessRunner { _, _, _ ->
-                delay(60_000)
-                error("not reached")
+            object : CfcProcessRunner {
+                override suspend fun <T> run(
+                    executable: Path,
+                    invocation: CfcInvocation,
+                    observer: ProcessObserver,
+                    readStdout: (Reader) -> T,
+                ): ProcessResult<T> {
+                    delay(60_000)
+                    error("not reached")
+                }
             },
         )
         val verifier = CfcBinaryVerifier(hanging, timeout = 50.milliseconds)

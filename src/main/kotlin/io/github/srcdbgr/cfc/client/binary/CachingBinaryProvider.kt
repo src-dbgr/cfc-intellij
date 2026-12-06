@@ -1,7 +1,5 @@
 package io.github.srcdbgr.cfc.client.binary
 
-import io.github.srcdbgr.cfc.client.CfcBinaryProvider
-import io.github.srcdbgr.cfc.client.VerifiedBinary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

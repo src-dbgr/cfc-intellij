@@ -19,7 +19,15 @@ class BinaryResolutionTest {
     @get:Rule
     val temporary = TemporaryFolder()
 
-    private val manifest = BundleManifest("9.9.9", BundledTarget.entries.map { it.triple }.toSet())
+    private val manifest = BundleManifest(
+        "9.9.9",
+        listOf(
+            BundledTarget("aarch64-apple-darwin", OsFamily.MACOS, CpuFamily.ARM64, "cfc"),
+            BundledTarget("x86_64-apple-darwin", OsFamily.MACOS, CpuFamily.X64, "cfc"),
+            BundledTarget("x86_64-pc-windows-msvc", OsFamily.WINDOWS, CpuFamily.X64, "cfc.exe"),
+            BundledTarget("x86_64-unknown-linux-musl", OsFamily.LINUX, CpuFamily.X64, "cfc"),
+        ),
+    )
     private lateinit var bundle: Path
     private lateinit var runDirectory: Path
 
@@ -27,7 +35,7 @@ class BinaryResolutionTest {
     fun layOutBundle() {
         bundle = temporary.newFolder("plugin", "bin").toPath()
         runDirectory = temporary.root.toPath().resolve("system/cfc-intellij")
-        BundledTarget.entries.forEach { target ->
+        manifest.targets.forEach { target ->
             val executable = bundle.resolve(target.triple).resolve(target.executableName)
             Files.createDirectories(executable.parent)
             Files.writeString(executable, "binary of ${target.triple}")
@@ -36,7 +44,7 @@ class BinaryResolutionTest {
     }
 
     private fun resolver(osName: String, osArch: String, installer: BundledBinaryInstaller = BundledBinaryInstaller(bundle, runDirectory, manifest)) =
-        CfcBinaryResolver(HostPlatform(osName, osArch), installer)
+        CfcBinaryResolver(HostPlatform(osName, osArch), manifest, installer)
 
     private fun problem(action: () -> Unit): BinaryProblem = assertThrows(CfcBinaryException::class.java) { action() }.problem
 
@@ -150,6 +158,27 @@ class BinaryResolutionTest {
         Files.writeString(first, "damaged")
         resolver("Linux", "amd64", installer).resolve("")
         assertEquals("binary of x86_64-unknown-linux-musl", Files.readString(first))
+    }
+
+    @Test
+    fun `the copies of earlier versions are removed, and every copy once the binary runs where it lies`() {
+        assumeTrue("the executable bit is a POSIX matter", posix())
+        val bundled = bundle.resolve("x86_64-unknown-linux-musl/cfc")
+        val old = Files.createDirectories(runDirectory.resolve("9.9.8/x86_64-unknown-linux-musl")).resolve("cfc")
+        Files.writeString(old, "the binary of an earlier version")
+        bundled.toFile().setExecutable(false, false)
+        val copying = BundledBinaryInstaller(bundle, runDirectory, manifest) { file ->
+            !file.startsWith(bundle) && file.toFile().setExecutable(true, false)
+        }
+
+        resolver("Linux", "amd64", copying).resolve("")
+
+        assertEquals(listOf("9.9.9"), Files.list(runDirectory).use { copies -> copies.map { it.fileName.toString() }.toList() })
+
+        // The plugin directory became writable (or the plugin was reinstalled): the binary runs in place.
+        resolver("Linux", "amd64").resolve("")
+
+        assertEquals(emptyList<String>(), Files.list(runDirectory).use { copies -> copies.map { it.fileName.toString() }.toList() })
     }
 
     @Test

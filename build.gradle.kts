@@ -2,7 +2,7 @@ import cfcbuild.CfcRelease
 import cfcbuild.DownloadCfcArchives
 import cfcbuild.ExtractCfcBinaries
 import cfcbuild.GenerateCfcBundleManifest
-import cfcbuild.hostCfcTarget
+import cfcbuild.VerifyCfcLicenses
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
@@ -64,7 +64,7 @@ val downloadCfcArchives = tasks.register<DownloadCfcArchives>("downloadCfcArchiv
     description = "Downloads the pinned cfc release archives and verifies their SHA-256."
     cfcVersion = cfcRelease.version
     baseUrl = cfcRelease.baseUrl
-    checksums = cfcRelease.checksums
+    targets = cfcRelease.targets
     archivesDirectory = layout.buildDirectory.dir("cfc/archives")
 }
 
@@ -85,6 +85,19 @@ val generateCfcBundleManifest = tasks.register<GenerateCfcBundleManifest>("gener
 
 sourceSets.main {
     resources.srcDir(generateCfcBundleManifest)
+}
+
+val verifyCfcLicenses = tasks.register<VerifyCfcLicenses>("verifyCfcLicenses") {
+    description = "Checks that the license texts in licenses/ are those of the bundled cfc release."
+    group = "verification"
+    copies = mapOf("LICENSE" to "cfc-LICENSE", "cl100k_base.vocab.LICENSE" to "cl100k_base.vocab.LICENSE")
+    licensesDirectory = layout.projectDirectory.dir("licenses")
+    bundleDirectory = extractCfcBinaries.flatMap { it.bundleDirectory }
+    marker = layout.buildDirectory.file("cfc/licenses-verified")
+}
+
+tasks.named("check") {
+    dependsOn(verifyCfcLicenses)
 }
 
 // --- The plugin ------------------------------------------------------------------------------
@@ -174,13 +187,7 @@ tasks {
         // The tests of the client run the cfc that is bundled for this machine; CFC_TEST_BINARY names another one.
         // (The tests inside the IDE find it as an installed plugin does: in the sandbox, beside its jar.)
         val bundle = extractCfcBinaries.flatMap { it.bundleDirectory }
-        val hostTarget = hostCfcTarget()
         inputs.dir(bundle).withPropertyName("cfcBundle").withPathSensitivity(PathSensitivity.RELATIVE)
-        jvmArgumentProviders += CommandLineArgumentProvider {
-            listOfNotNull(
-                "-Dcfc.test.bundle=${bundle.get().asFile.absolutePath}",
-                hostTarget?.let { "-Dcfc.test.target=$it" },
-            )
-        }
+        jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dcfc.test.bundle=${bundle.get().asFile.absolutePath}") }
     }
 }

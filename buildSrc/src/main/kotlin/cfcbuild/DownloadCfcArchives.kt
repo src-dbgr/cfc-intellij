@@ -3,7 +3,7 @@ package cfcbuild
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.MapProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
@@ -34,9 +34,8 @@ abstract class DownloadCfcArchives : DefaultTask() {
     @get:Input
     abstract val baseUrl: Property<String>
 
-    /** Rust target triple to the SHA-256 of its archive. */
     @get:Input
-    abstract val checksums: MapProperty<String, String>
+    abstract val targets: ListProperty<CfcTarget>
 
     @get:OutputDirectory
     abstract val archivesDirectory: DirectoryProperty
@@ -53,8 +52,9 @@ abstract class DownloadCfcArchives : DefaultTask() {
                 .build()
         }
 
-        checksums.get().forEach { (target, expected) ->
-            val name = CfcRelease.archiveName(version, target)
+        targets.get().forEach { target ->
+            val expected = target.sha256
+            val name = target.archiveName(version)
             expectedNames += name
             val archive = File(directory, name)
             if (archive.isFile && sha256(archive) == expected) return@forEach

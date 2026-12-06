@@ -1,6 +1,6 @@
 package io.github.srcdbgr.cfc.client.binary
 
-import io.github.srcdbgr.cfc.client.CfcExecutor
+import io.github.srcdbgr.cfc.client.exec.CfcExecutor
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
@@ -31,9 +31,11 @@ class CachingBinaryProviderTest {
     @Before
     fun setUp() {
         val bundle = temporary.newFolder("bin").toPath()
-        bundled = executable(bundle.resolve(BundledTarget.LINUX_X64.triple).resolve("cfc"))
-        val manifest = BundleManifest("0.6.0", setOf(BundledTarget.LINUX_X64.triple))
-        val resolver = CfcBinaryResolver(HostPlatform("Linux", "amd64"), BundledBinaryInstaller(bundle, temporary.root.toPath().resolve("run"), manifest))
+        val linux = BundledTarget("x86_64-unknown-linux-musl", OsFamily.LINUX, CpuFamily.X64, "cfc")
+        bundled = executable(bundle.resolve(linux.triple).resolve("cfc"))
+        val manifest = BundleManifest("0.6.0", listOf(linux))
+        val installer = BundledBinaryInstaller(bundle, temporary.root.toPath().resolve("run"), manifest)
+        val resolver = CfcBinaryResolver(HostPlatform("Linux", "amd64"), manifest, installer)
         provider = CachingBinaryProvider(resolver, CfcBinaryVerifier(CfcExecutor(runner))) { customPath }
     }
 

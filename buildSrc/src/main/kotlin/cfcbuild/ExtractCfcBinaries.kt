@@ -28,7 +28,7 @@ abstract class ExtractCfcBinaries : DefaultTask() {
     abstract val cfcVersion: Property<String>
 
     @get:Input
-    abstract val targets: ListProperty<String>
+    abstract val targets: ListProperty<CfcTarget>
 
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
@@ -50,10 +50,10 @@ abstract class ExtractCfcBinaries : DefaultTask() {
         files.delete { delete(output) }
 
         targets.get().forEach { target ->
-            val archive = archivesDirectory.file(CfcRelease.archiveName(version, target)).get().asFile
+            val archive = archivesDirectory.file(target.archiveName(version)).get().asFile
             val tree = if (archive.name.endsWith(".zip")) archives.zipTree(archive) else archives.tarTree(archive)
-            val wanted = BUNDLED_LICENSES + CfcRelease.executableName(target)
-            val targetDirectory = File(output, target)
+            val wanted = BUNDLED_LICENSES + target.executableName
+            val targetDirectory = File(output, target.triple)
             files.copy {
                 from(tree)
                 // The archive holds one folder, cfc-<version>-<target>/; its files go flat into the target's.
@@ -66,13 +66,14 @@ abstract class ExtractCfcBinaries : DefaultTask() {
             if (missing.isNotEmpty()) {
                 throw GradleException("${archive.name} does not contain ${missing.joinToString()}")
             }
-            if (!File(targetDirectory, CfcRelease.executableName(target)).setExecutable(true, false)) {
-                logger.info("Could not mark the cfc of $target executable; the plugin does so when it runs it")
+            if (!File(targetDirectory, target.executableName).setExecutable(true, false)) {
+                logger.info("Could not mark the cfc of ${target.triple} executable; the plugin does so when it runs it")
             }
         }
     }
 
-    private companion object {
+    companion object {
+        /** The license of cfc and the one of the vocabulary that is compiled into it, as the archives name them. */
         val BUNDLED_LICENSES = listOf("LICENSE", "cl100k_base.vocab.LICENSE")
     }
 }

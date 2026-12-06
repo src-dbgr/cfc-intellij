@@ -18,6 +18,7 @@ data class ResolvedBinary(val path: Path, val source: BinarySource)
  */
 class CfcBinaryResolver(
     private val platform: HostPlatform,
+    private val manifest: BundleManifest,
     private val installer: BundledBinaryInstaller,
 ) {
     /**
@@ -41,7 +42,7 @@ class CfcBinaryResolver(
     }
 
     private fun bundled(): ResolvedBinary {
-        val target = BundledTarget.forPlatform(platform)
+        val target = manifest.targetFor(platform)
             ?: throw CfcBinaryException(BinaryProblem.UnsupportedPlatform(platform.osName, platform.osArch))
         return ResolvedBinary(installer.install(target), BinarySource.BUNDLED)
     }
