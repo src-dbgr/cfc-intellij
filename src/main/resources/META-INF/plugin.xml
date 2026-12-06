@@ -60,12 +60,22 @@
                     class="io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction"
                     icon="io.github.srcdbgr.cfc.CfcIcons.Action">
                 <!--
-                    Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z. It is the one combination of Ctrl+Alt+Shift and a letter
-                    that no action has in the default keymaps (for Windows, the Linux desktops and macOS) of
-                    IntelliJ IDEA 2025.1, 2025.3, 2026.2 and 2026.3 and of PyCharm 2026.3, with their bundled plugins;
-                    of the other keymaps only "Eclipse (Mac OS X)" uses it. The keymaps for macOS are named as well:
-                    they would take the default one over with Ctrl turned into ⌘ anyway, and so it is there to be read.
-                    "Save LLM Context As…" has none: there is no second combination that is free everywhere.
+                    Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z.
+
+                    It is the one combination of Ctrl+Alt+Shift and a letter that no action has in the default
+                    keymaps ($default, Default for XWin/GNOME/KDE, Mac OS X, Mac OS X 10.5+, macOS System Shortcuts)
+                    of IntelliJ IDEA 2025.1, 2025.3, 2026.2 and 2026.3 and of PyCharm 2026.3, with their bundled
+                    plugins.
+
+                    Every other keymap has one of these as its parent and so has the binding too: those for Windows
+                    and Linux (Eclipse, Emacs, NetBeans, Sublime Text, Visual Studio) as Ctrl+Alt+Shift+Z, those for
+                    macOS (Eclipse, Sublime Text, Visual Studio) as ⌥⇧⌘Z. None of them binds the combination it
+                    inherits to anything else. ("Eclipse (Mac OS X)" binds ⌃⌥⇧Z, with Control, to reverting changes:
+                    another key on a Mac, next to this one.)
+
+                    The keymaps for macOS are named here although "Mac OS X" and "Mac OS X 10.5+" would take the
+                    default binding over with Ctrl turned into ⌘ anyway: so it is there to be read.
+                    "Save LLM Context As…" has no shortcut: there is no second combination that is free everywhere.
                 -->
                 <keyboard-shortcut keymap="$default" first-keystroke="control alt shift Z"/>
                 <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt shift Z" replace-all="true"/>
