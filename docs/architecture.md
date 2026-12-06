@@ -120,6 +120,12 @@ save to a new file thus scans the project, and searches it for a content filter,
 folders that stand for no file (those `cfc` reports as `ignored`, or, in the fallback, those
 without a file in the plan), and the notification names them.
 
+Where `cfc` says that an ignore file above the root hides every entry of it (the warning
+`ignored_from_above`, which a plan and a run of a `cfc` after 0.6.0 give; a plan of 0.6.0 has no
+warnings, which reads as none), the exception carries those ignore files as well and the
+notification names them. The plugin roots a run at the repository, so it does not bring that case
+about itself; it words it when a `cfc` reports it.
+
 The pattern `.git` that is always ignored by default belongs to the fallback as well: 0.6.0 lists
 `.git`, later versions never do.
 
