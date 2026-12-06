@@ -32,11 +32,15 @@ object Presentation {
      */
     @NlsSafe
     fun size(bytes: Long): String {
-        val unit = SIZE_UNITS.lastOrNull { bytes >= it.first } ?: return "$bytes B"
-        val value = bytes.toDouble() / unit.first
+        if (bytes < 1024) return "$bytes B"
+        // The unit is chosen for the number as it is shown, rounded to two digits after the point: a byte less
+        // than 1 MiB is 1 MiB, not 1,024 KiB.
+        val unit = SIZE_UNITS.firstOrNull { rounded(bytes, it.first) < 1024 } ?: SIZE_UNITS.last()
         // Two digits after the point at most, and none that say nothing: 8 MiB, 1.5 KiB, 12.38 MiB.
-        return SIZE_FORMAT.format(value) + " " + unit.second
+        return SIZE_FORMAT.format(rounded(bytes, unit.first)) + " " + unit.second
     }
+
+    private fun rounded(bytes: Long, unit: Long): Double = Math.round(bytes.toDouble() / unit * 100) / 100.0
 
     private val SIZE_UNITS = listOf(1L shl 10 to "KiB", 1L shl 20 to "MiB", 1L shl 30 to "GiB")
     private val SIZE_FORMAT get() = DecimalFormat("#,##0.##")
