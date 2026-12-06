@@ -1,26 +1,36 @@
 <idea-plugin>
     <id>io.github.srcdbgr.cfc</id>
-    <name>cfc - LLM Context</name>
-    <vendor url="https://github.com/src-dbgr">src-dbgr</vendor>
+    <name>CFC LLM Context</name>
+    <vendor url="https://github.com/src-dbgr/cfc-intellij">src-dbgr</vendor>
 
+    <!-- The description of the listing on JetBrains Marketplace: its first words are the summary of the preview card. -->
     <description><![CDATA[
-        <p>Turns files and folders of your project into <b>one document for a language model</b>: a header, the
-        directory tree, and the files, as plain text, Markdown or XML. The work is done by
-        <a href="https://github.com/src-dbgr/context-file-concat">cfc</a> (Context File Concatenator), a fast
-        command-line tool that ships with the plugin.</p>
+        <p>Copy files and folders as one document for a language model: a header, the directory tree and the
+        files, as plain text, Markdown or XML. The work is done by
+        <a href="https://github.com/src-dbgr/context-file-concat">cfc</a> (Context File Concatenator), a
+        command-line tool that ships with the plugin. Nothing leaves your machine: the document goes to your
+        clipboard or to a file.</p>
         <ul>
-            <li><b>Copy as LLM Context</b> and <b>Save LLM Context As…</b> in the context menu of the Project view,
-                for any selection of files and folders.</li>
-            <li>The <b>LLM Context</b> tool window: filter by extension, glob, name and content, preview which files a
-                run would embed and how large the document would be, count its tokens, then copy or save it.
-                The filters are remembered per project.</li>
-            <li><code>.gitignore</code> is respected, binary files are left out, and every run tells how many files,
-                bytes and tokens (<code>cl100k_base</code>) the document has and which files were skipped.</li>
-            <li>Long runs show progress and can be cancelled; a saved file is only ever replaced by a complete
+            <li><b>Copy as LLM Context</b> (Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z) and <b>Save LLM Context As…</b> for any
+                selection of files and folders in the Project view, or for the file in the editor.</li>
+            <li>The <b>LLM Context</b> tool window: filter by extension, pattern, name and content, preview which
+                files a run would embed and how large the document would be, count its tokens, then copy or save
+                it. The filters are remembered per project.</li>
+            <li>The ignore files of your repository are respected, also when the project is a folder below its
+                root. Binary files are left out. The data of the repository (<code>.git</code>) is never
+                embedded.</li>
+            <li>Every run tells how many files, bytes and tokens (<code>cl100k_base</code>) the document has and
+                which files were skipped, and why.</li>
+            <li>A document that is too large for the clipboard is not copied: the plugin says how large it is
+                and offers to save it or to narrow it down.</li>
+            <li>Long runs show progress and can be cancelled. A saved file is only ever replaced by a complete
                 document.</li>
         </ul>
-        <p>cfc is bundled for macOS (Apple silicon and Intel), Windows (x64) and Linux (x64). On another platform, or to
-        use your own build, set the path of a <code>cfc</code> executable under <b>Settings | Tools | cfc</b>.</p>
+        <p>cfc is bundled for macOS (Apple silicon and Intel), Windows (x64) and Linux (x64); its archives are
+        verified against pinned checksums when the plugin is built. On another platform, or to use your own
+        build, set the path of a <code>cfc</code> executable under <b>Settings | Tools | cfc</b>.</p>
+        <p>Source, documentation and issues:
+        <a href="https://github.com/src-dbgr/cfc-intellij">github.com/src-dbgr/cfc-intellij</a>. MIT license.</p>
     ]]></description>
 
     <!--
