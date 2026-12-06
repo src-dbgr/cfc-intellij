@@ -2,6 +2,7 @@ import cfcbuild.CfcRelease
 import cfcbuild.DownloadCfcArchives
 import cfcbuild.ExtractCfcBinaries
 import cfcbuild.GenerateCfcBundleManifest
+import cfcbuild.ReleaseRules
 import cfcbuild.VerifyCfcLicenses
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
@@ -96,8 +97,18 @@ val verifyCfcLicenses = tasks.register<VerifyCfcLicenses>("verifyCfcLicenses") {
     marker = layout.buildDirectory.file("cfc/licenses-verified")
 }
 
+// The build logic has tests of its own (the rules of a release). Gradle does not run the tests of buildSrc
+// by itself, so the check of the project does.
+val testBuildLogic = tasks.register<GradleBuild>("testBuildLogic") {
+    description = "Runs the tests of the build logic in buildSrc."
+    group = "verification"
+    dir = file("buildSrc")
+    buildName = "build-logic" // "buildSrc" is a name a nested build may not have
+    tasks = listOf("test")
+}
+
 tasks.named("check") {
-    dependsOn(verifyCfcLicenses)
+    dependsOn(verifyCfcLicenses, testBuildLogic)
 }
 
 // --- The plugin ------------------------------------------------------------------------------
@@ -106,9 +117,6 @@ changelog {
     groups.empty()
     repositoryUrl = "https://github.com/src-dbgr/cfc-intellij"
 }
-
-/** The Marketplace channel of a version: the name of its pre-release part (`0.2.0-beta.1` gives `beta`), else `default`. */
-fun releaseChannel(version: String): String = version.substringAfter('-', "").substringBefore('.').ifEmpty { "default" }
 
 intellijPlatform {
     // Nothing to instrument: the plugin is Kotlin only (its nullability is checked by the compiler) and has no UI forms.
@@ -137,16 +145,17 @@ intellijPlatform {
     // certificate and no token is ever in the repository or in a Gradle property (docs/publishing.md).
     // The key and the certificate are given as their files are, with their line ends.
     signing {
-        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
-        privateKey = providers.environmentVariable("PRIVATE_KEY")
-        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+        certificateChain = providers.environmentVariable(ReleaseRules.CERTIFICATE_CHAIN)
+        privateKey = providers.environmentVariable(ReleaseRules.PRIVATE_KEY)
+        password = providers.environmentVariable(ReleaseRules.PRIVATE_KEY_PASSWORD)
     }
 
     publishing {
-        token = providers.environmentVariable("PUBLISH_TOKEN")
-        // The channel follows from the version: 0.2.0 goes to the default (stable) channel, a pre-release
-        // such as 0.2.0-beta.1 to the channel of its name ("beta"), which only those see who added it.
-        channels = providers.gradleProperty("pluginVersion").map { listOf(releaseChannel(it)) }
+        token = providers.environmentVariable(ReleaseRules.PUBLISH_TOKEN)
+        // The channel follows from the version: 0.2.0 goes to the default (stable) channel, 0.2.0-beta.1 and
+        // 0.2.0-rc.1 to the channel "beta", which only those see who added it. A version spelled in another
+        // way is refused here, so that no channel comes about by a slip.
+        channels = providers.gradleProperty("pluginVersion").map { listOf(ReleaseRules.channel(it)) }
     }
 
     pluginVerification {
@@ -184,17 +193,51 @@ providers.gradleProperty("localIdePath").orNull?.let { path ->
     }
 }
 
+/** The variables publishing needs, as the environment holds them when a task runs. */
+fun publishingEnvironment(): Map<String, Provider<String>> =
+    ReleaseRules.PUBLISHING_VARIABLES.associateWith { providers.environmentVariable(it) }
+
 tasks {
     // Without a key there is nothing to sign with: a build on a machine that has none (every build but a
-    // release) is not to fail for it. The release workflow checks that the key is there before it gets here.
+    // release) is not to fail for it. Publishing is another matter, see publishPlugin below.
     signPlugin {
-        val certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
-        onlyIf("CERTIFICATE_CHAIN is set (see docs/publishing.md)") { certificateChain.isPresent }
+        val certificateChain = providers.environmentVariable(ReleaseRules.CERTIFICATE_CHAIN)
+        onlyIf("${ReleaseRules.CERTIFICATE_CHAIN} is set (see docs/publishing.md)") { ReleaseRules.isSet(certificateChain.orNull) }
+        // -PpluginArchive=<zip> signs (and so publishes) a zip that is already built, instead of building one:
+        // the release workflow signs the very file that its build job tested and verified.
+        providers.gradleProperty("pluginArchive").orNull?.let { archiveFile = file(it) }
     }
 
-    // What is verified is what was just signed.
+    // What is verified is what was just signed, wherever that file is.
     verifyPluginSignature {
-        dependsOn(signPlugin)
+        inputArchiveFile = signPlugin.flatMap { it.signedArchiveFile }
+    }
+
+    // Nothing is published unsigned, and nothing without a token: the task itself refuses, whoever runs it
+    // and from wherever. Left to itself it would, where signPlugin was skipped for want of a key, upload the
+    // unsigned zip, under a version number that can be used once. So it is told twice: it stops unless the
+    // environment holds everything, and the only file it is given is the signed one.
+    publishPlugin {
+        val environment = publishingEnvironment()
+        doFirst { ReleaseRules.requirePublishable { environment.getValue(it).orNull } }
+        archiveFiles.setFrom(signPlugin.flatMap { it.signedArchiveFile })
+    }
+
+    // The same question as a task of its own, for the release workflow to ask before it signs anything.
+    register("checkPublishingEnvironment") {
+        group = "publishing"
+        description = "Fails unless the environment holds what publishing needs: the signing key, its certificate and password, and the token."
+        val environment = publishingEnvironment()
+        doLast { ReleaseRules.requirePublishable { environment.getValue(it).orNull } }
+    }
+
+    // The channel the version of gradle.properties is released to, for the release workflow: it fails for a
+    // version that cannot be released.
+    register("releaseChannel") {
+        group = "publishing"
+        description = "Prints the Marketplace channel of the plugin version."
+        val pluginVersion = providers.gradleProperty("pluginVersion")
+        doLast { println(ReleaseRules.channel(pluginVersion.get())) }
     }
 
     // Every sandbox (the one that is zipped, the one of runIde, the one the tests load the plugin from) gets
