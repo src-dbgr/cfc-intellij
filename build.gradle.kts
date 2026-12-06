@@ -215,12 +215,18 @@ tasks {
 
     // Nothing is published unsigned, and nothing without a token: the task itself refuses, whoever runs it
     // and from wherever. Left to itself it would, where signPlugin was skipped for want of a key, upload the
-    // unsigned zip, under a version number that can be used once. So it is told twice: it stops unless the
-    // environment holds everything, and the only file it is given is the signed one.
+    // unsigned zip, under a version number that can be used once. So it is told three times: it stops unless
+    // the environment holds everything, the only file it is given is the signed one, and that file has to be
+    // signed from the zip of this build (with signPlugin excluded, an older one may still lie there).
     publishPlugin {
         val environment = publishingEnvironment()
-        doFirst { ReleaseRules.requirePublishable { environment.getValue(it).orNull } }
-        archiveFiles.setFrom(signPlugin.flatMap { it.signedArchiveFile })
+        val archive = signPlugin.flatMap { it.archiveFile }
+        val signed = signPlugin.flatMap { it.signedArchiveFile }
+        doFirst {
+            ReleaseRules.requirePublishable { environment.getValue(it).orNull }
+            ReleaseRules.requireSignedFrom(archive.get().asFile, signed.get().asFile)
+        }
+        archiveFiles.setFrom(signed)
     }
 
     // The same question as a task of its own, for the release workflow to ask before it signs anything.

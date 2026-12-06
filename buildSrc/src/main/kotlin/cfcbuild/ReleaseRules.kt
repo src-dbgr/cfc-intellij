@@ -1,6 +1,8 @@
 package cfcbuild
 
 import org.gradle.api.GradleException
+import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * The rules of a release that the build holds, in one place: which Marketplace channel a version goes to,
@@ -60,4 +62,29 @@ object ReleaseRules {
             )
         }
     }
+
+    /**
+     * Refuses to publish [signed] unless it was signed from [archive]: signing adds a signature to a zip and
+     * leaves its files as they are, so the two hold the same files with the same content. A signed zip that
+     * holds anything else is left over from another build of the same version (publishing with signPlugin
+     * excluded would otherwise upload it).
+     */
+    fun requireSignedFrom(archive: File, signed: File) {
+        if (!signed.isFile) {
+            throw GradleException("Not published: there is no signed plugin at $signed. signPlugin has to run first (docs/publishing.md).")
+        }
+        if (!archive.isFile) {
+            throw GradleException("Not published: the plugin that $signed is said to be signed from is not at $archive.")
+        }
+        if (contents(archive) != contents(signed)) {
+            throw GradleException(
+                "Not published: $signed was not signed from $archive (the two do not hold the same files). " +
+                    "It is left over from another build: run signPlugin again.",
+            )
+        }
+    }
+
+    /** What a zip holds: each file with its size and the checksum of its content. */
+    private fun contents(zip: File): Map<String, Pair<Long, Long>> =
+        ZipFile(zip).use { file -> file.entries().asSequence().associate { it.name to (it.size to it.crc) } }
 }

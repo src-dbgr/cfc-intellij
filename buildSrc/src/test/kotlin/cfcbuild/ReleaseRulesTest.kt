@@ -1,6 +1,10 @@
 package cfcbuild
 
 import org.gradle.api.GradleException
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -63,5 +67,54 @@ class ReleaseRulesTest {
         // A secret that is not set reaches a workflow step as an empty variable.
         assertEquals(listOf("PRIVATE_KEY"), ReleaseRules.missing((complete + ("PRIVATE_KEY" to ""))::get))
         assertEquals(listOf("PUBLISH_TOKEN"), ReleaseRules.missing((complete + ("PUBLISH_TOKEN" to " \n"))::get))
+    }
+
+    private val directory: File = Files.createTempDirectory("release-rules").toFile().apply { deleteOnExit() }
+
+    /** A zip of [files]; [comment] stands for what signing adds to a zip without touching its files. */
+    private fun zip(name: String, files: Map<String, String>, comment: String? = null): File =
+        File(directory, name).apply {
+            deleteOnExit()
+            ZipOutputStream(outputStream()).use { out ->
+                comment?.let(out::setComment)
+                for ((path, content) in files) {
+                    out.putNextEntry(ZipEntry(path))
+                    out.write(content.toByteArray())
+                    out.closeEntry()
+                }
+            }
+        }
+
+    private val built = mapOf("plugin/lib/plugin.jar" to "classes", "plugin/bin/cfc" to "binary")
+
+    @Test
+    fun `a signed zip that holds what the archive holds is published`() {
+        ReleaseRules.requireSignedFrom(zip("a.zip", built), zip("a-signed.zip", built, comment = "signature"))
+    }
+
+    @Test
+    fun `a signed zip left over from another build is not published`() {
+        val archive = zip("b.zip", built)
+        val leftOvers = mapOf(
+            "other content" to built + ("plugin/lib/plugin.jar" to "older classes"),
+            "same size, other content" to built + ("plugin/lib/plugin.jar" to "klasses"),
+            "a file less" to built - "plugin/bin/cfc",
+            "a file more" to built + ("plugin/bin/other" to "binary"),
+        )
+        for ((what, files) in leftOvers) {
+            val signed = zip("b-signed.zip", files, comment = "signature")
+            val failure = assertFailsWith<GradleException>(what) { ReleaseRules.requireSignedFrom(archive, signed) }
+            assertTrue("was not signed from" in failure.message.orEmpty(), failure.message)
+        }
+    }
+
+    @Test
+    fun `without a signed zip, or without the archive it was signed from, nothing is published`() {
+        val archive = zip("c.zip", built)
+        val missing = File(directory, "missing.zip")
+        val noSigned = assertFailsWith<GradleException> { ReleaseRules.requireSignedFrom(archive, missing) }
+        assertTrue("there is no signed plugin" in noSigned.message.orEmpty(), noSigned.message)
+        val noArchive = assertFailsWith<GradleException> { ReleaseRules.requireSignedFrom(missing, zip("c-signed.zip", built)) }
+        assertTrue("is not at" in noArchive.message.orEmpty(), noArchive.message)
     }
 }
