@@ -8,17 +8,18 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ### Added
 
-- Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified against
-  the checksums of its release. With it a selection of folders is one run, its tree shows only the
-  selection, `.git` is never embedded, and a run never reaches above the project.
-- **Copy as LLM Context** and **Save LLM Context As…** in the context menu of the Project view,
-  for any selection of files and folders of one repository (or, outside of any, one project).
-- The **LLM Context** tool window: filters, a preview of the files a run would embed, a token
-  count, Copy and Save. The filters are remembered per project.
+- **Copy as LLM Context** (Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z) and **Save LLM Context As…** for any
+  selection of files and folders in the Project view, or for the file in the editor: one document
+  for a language model, as plain text, Markdown or XML.
+- The **LLM Context** tool window: filters by extension, pattern, name and content, a preview of
+  the files a run would embed with the estimated size, a token count, Copy and Save. The filters
+  are remembered per project.
+- The ignore files of the repository are respected, also when the project is a folder below its
+  root; the data of the repository (`.git`) is never embedded.
+- A notification after every run: files, size, tokens (`cl100k_base`), and what was skipped and why.
+  A document that is too large for the clipboard is not copied; it can be saved or narrowed down.
 - Settings under **Tools | cfc**: a custom `cfc` executable, the default format, the largest
-  document that is copied to the clipboard, the directory tree, `.gitignore` and patterns that
+  document that is copied to the clipboard, the directory tree, `.gitignore`, and patterns that
   are always ignored.
-- `cfc` is bundled for macOS (arm64, x64), Windows (x64) and Linux (x64): the release that
-  `gradle/cfc-binaries.properties` pins.
-- A run is rooted at the root of the repository the selection lies in, so the `.gitignore` of the
-  repository applies also to a project that is opened at a folder below it.
+- Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
+  against the checksums of its release.
