@@ -45,6 +45,9 @@ class CfcFailedException(val error: CfcError, val exitCode: Int) : CfcException(
 /** cfc could not be started, or what it wrote is not what `docs/cli.md` promises. */
 class CfcProtocolException(message: String, cause: Throwable? = null) : CfcException(message, cause)
 
+/** cfc wrote more than a command of its kind may: the output was not read to its end, and the process was ended. */
+class CfcOutputLimitException(val limit: Long) : CfcException("cfc wrote more than $limit characters")
+
 /** cfc writes a JSON schema this plugin does not read. */
 class CfcSchemaException(val found: Int, val supported: Int) :
     CfcException("cfc writes schema version $found, this plugin reads $supported")

@@ -59,12 +59,13 @@ data class ConcatResult(
     val tokens: TokenCount?,
     val embeddedCount: Int,
     val skippedCount: Int,
+    /** The files that passed the filters, as far as the [FileFilter] of the run kept them. */
     val files: List<FileEntry>,
     val warnings: List<CfcWarning>,
     /** The document; `null` unless it was asked for with [ConcatDestination.InResult]. */
     val document: String?,
 ) {
-    /** The files whose content is not in the document, with their reason. */
+    /** Those of [files] whose content is not in the document, with their reason. */
     val skippedFiles: List<FileEntry> get() = files.filter { it.skipped != null }
 }
 
@@ -77,10 +78,9 @@ data class PlanResult(
     val totalBytes: Long,
     val selectedCount: Int,
     val leftOutCount: Int,
+    /** The files that passed the filters, as far as the [FileFilter] of the run kept them. */
     val files: List<FileEntry>,
 )
-
-data class TokensResult(val input: String?, val bytes: Long, val tokens: TokenCount)
 
 /** What a cfc can do, as `cfc version --json` tells. */
 data class VersionInfo(
@@ -90,7 +90,9 @@ data class VersionInfo(
     val formats: Set<String>,
     val tokenEncodings: Set<String>,
     val features: Set<String>,
-)
+) {
+    val capabilities: CfcCapabilities get() = CfcCapabilities(features)
+}
 
 /** A line of `--progress`. */
 sealed interface ProgressEvent {
