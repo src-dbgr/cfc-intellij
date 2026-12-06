@@ -1,4 +1,4 @@
-# cfc - LLM Context
+# CFC LLM Context
 
 A plugin for JetBrains IDEs that turns files and folders of a project into **one document for a
 language model**: a header, the directory tree and the files, as plain text, Markdown or XML.
@@ -151,10 +151,13 @@ default is redundant and harmless. It stays for as long as a `cfc` that needs it
 
 ## Install
 
-The plugin is not on the JetBrains Marketplace yet. To install it from a zip:
-
-1. Build it (see below) or take `cfc-intellij-<version>.zip` from a release.
-2. **Settings | Plugins | ⚙ | Install Plugin from Disk…**, choose the zip, restart the IDE.
+- **From JetBrains Marketplace** (once the plugin is listed there): **Settings | Plugins |
+  Marketplace**, search for "CFC LLM Context", **Install**.
+  <!-- The address of the listing, when there is one: https://plugins.jetbrains.com/plugin/<number>-cfc-llm-context -->
+- **From a zip**: take `cfc-intellij-<version>-signed.zip` from the
+  [releases on GitHub](https://github.com/src-dbgr/cfc-intellij/releases) (or build one, see below),
+  then **Settings | Plugins | ⚙ | Install Plugin from Disk…**, choose the zip, and restart the IDE
+  if it asks to.
 
 ## Compatibility
 
@@ -238,6 +241,8 @@ does not reach.
 
 - [`docs/architecture.md`](docs/architecture.md): the layers and the decisions behind them.
 - [`CHANGELOG.md`](CHANGELOG.md)
+- [`docs/publishing.md`](docs/publishing.md): signing, the first upload to JetBrains Marketplace, and how a
+  release is made.
 - [`docs/cli.md` of cfc](https://github.com/src-dbgr/context-file-concat/blob/main/docs/cli.md): the
   interface the plugin talks to.
 
