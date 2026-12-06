@@ -39,7 +39,7 @@ interface CfcProcessRunner {
      * and reads from it what it needs, on a background thread, blocking. If it throws, the process
      * is ended and the failure is in the result.
      *
-     * Cancelling the caller asks the process to end the way cfc cancels cleanly (an interrupt, not
+     * Cancelling the caller asks the process to end the way cfc cancels cleanly (a signal to end, not
      * a kill) and still waits for it, so that when the `CancellationException` reaches the caller
      * the process is gone and has removed its temporary file.
      *
