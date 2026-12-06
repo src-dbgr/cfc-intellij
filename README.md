@@ -1,0 +1,143 @@
+# cfc - LLM Context
+
+A plugin for JetBrains IDEs that turns files and folders of a project into **one document for a
+language model**: a header, the directory tree and the files, as plain text, Markdown or XML.
+
+The work is done by [`cfc`](https://github.com/src-dbgr/context-file-concat) (Context File
+Concatenator), a command-line tool that ships with the plugin. The plugin runs `cfc` as a process
+and implements none of its logic: which files are taken, how they are decoded and what a document
+looks like is decided by `cfc`, in the IDE exactly as at a shell.
+
+<!-- Screenshots: docs/screenshots/context-menu.png, docs/screenshots/tool-window.png, docs/screenshots/settings.png -->
+> _Screenshots to come: the context menu, the tool window, the settings page._
+
+## What it does
+
+### In the context menu of the Project view
+
+Select any files and folders, then:
+
+- **Copy as LLM Context** puts the document on the clipboard.
+- **Save LLM Context As…** asks for a file and writes the document there. The file is only ever
+  replaced by a complete document.
+
+Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
+and which files were skipped, and why (binary, too large, unreadable).
+
+A document larger than the configured maximum (8 MiB by default) is not copied to the clipboard;
+the notification offers **Save to File Instead…**, and a file has no limit.
+
+### In the tool window "LLM Context"
+
+- **Source:** a directory (the base directory of the project unless another is named), or whatever
+  is selected in the Project view at the moment.
+- **Filters:** extensions, include and ignore patterns (gitignore syntax), name contains, content
+  contains (with or without case), respect `.gitignore`, the largest file.
+- **Document:** format (plain text, Markdown, XML), directory tree on or off, header on or off.
+- **Preview** runs `cfc plan` and lists the files: in the document or skipped, with the reason and
+  the size, and the estimated size of the document.
+- **Count Tokens** runs the generation without writing the document and tells its exact size and
+  token count.
+- **Copy** and **Save…** as in the context menu, with the filters of the form.
+
+The form is remembered per project (in the workspace file, so it is not shared with the team).
+
+### Settings (Settings | Tools | cfc)
+
+- **Path to cfc:** a `cfc` executable of your own; empty means the bundled one. **Test** asks it
+  for its version.
+- **Defaults:** the format, the largest clipboard document, whether `.gitignore` is respected,
+  whether the directory tree is included, and patterns that are always ignored (`.git/` by default,
+  as `cfc` scans hidden files).
+
+The context menu actions run with these defaults and without filters: what is selected is what is
+embedded. A project whose tool window was never used starts from them as well.
+
+### Good to know
+
+- **The root of a run is the project directory**, also when a folder below it is selected: `cfc`
+  reads ignore files from its root downwards, so only then does the `.gitignore` of the project
+  apply, and the paths in the document begin with the name of the project. The directory tree in
+  the document therefore shows the project, not only the selection; switch it off in the settings
+  or the tool window if it is in the way.
+- **A file that is selected by name is embedded even if an ignore file names it**: you asked for
+  it. Files below a selected folder are embedded as `cfc` sees them (ignore files respected).
+- **Cancelling** a run (the cross of the progress indicator) interrupts `cfc`, which ends cleanly:
+  no partial document, no temporary file.
+
+## Install
+
+The plugin is not on the JetBrains Marketplace yet. To install it from a zip:
+
+1. Build it (see below) or take `cfc-intellij-<version>.zip` from a release.
+2. **Settings | Plugins | ⚙ | Install Plugin from Disk…**, choose the zip, restart the IDE.
+
+## Compatibility
+
+|                    |                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| IDEs               | every IDE based on the IntelliJ Platform (it depends on `com.intellij.modules.platform` only) |
+| IDE versions       | 2025.1 (build 251) and later; no upper bound                                       |
+| Bundled `cfc`      | 0.6.0, for macOS arm64 and x64, Windows x64, Linux x64 (static, musl)              |
+| Other platforms    | set the path of a `cfc` you installed (`cargo install`, or a release archive) in the settings; the plugin says so when it finds no bundled binary, e.g. on Linux arm64 |
+| Custom `cfc`       | any `cfc` that writes JSON schema version 1 and has the features `files_from`, `progress`, `include_document` (0.6.0 and later); the plugin asks `cfc version --json` and reports what does not fit |
+
+## Building
+
+Needs a JDK 21 (Gradle downloads one if none is installed) and a network connection for the first
+build. Gradle comes with the wrapper.
+
+```sh
+./gradlew build          # compile, test
+./gradlew buildPlugin    # build/distributions/cfc-intellij-<version>.zip
+./gradlew verifyPlugin   # JetBrains Plugin Verifier against the IDEs listed in build.gradle.kts
+./gradlew runIde         # IntelliJ IDEA 2025.1 with the plugin, in a sandbox
+./gradlew runLocalIde -PlocalIdePath="/Applications/IntelliJ IDEA.app"   # the same in an IDE installed here
+```
+
+The tests run the bundled `cfc` of the machine they run on. `CFC_TEST_BINARY=/path/to/cfc` makes
+them run another one (needed where none is bundled, e.g. Linux arm64; without it the tests that
+need a `cfc` are skipped there).
+
+## How `cfc` is bundled and verified
+
+- **Pinned.** [`gradle/cfc-binaries.properties`](gradle/cfc-binaries.properties) names the `cfc`
+  version and the SHA-256 of each release archive, taken from the `SHA256SUMS` of the
+  [release](https://github.com/src-dbgr/context-file-concat/releases/tag/v0.6.0). It is the single
+  source of truth: the build downloads by it, and the plugin learns from a resource generated from
+  it which version it bundles.
+- **Verified at build time.** `downloadCfcArchives` downloads the archives into `build/cfc/archives`
+  and compares each with its pinned checksum; an archive that does not match fails the build and
+  is discarded. An archive that is already there and matches is not downloaded again.
+- **Only what is needed.** `extractCfcBinaries` takes `cfc` (or `cfc.exe`) and the two license
+  files out of each archive. The plugin zip then holds, beside `lib/`:
+
+  ```text
+  cfc-intellij/bin/<target>/cfc[.exe]
+  cfc-intellij/bin/<target>/LICENSE
+  cfc-intellij/bin/<target>/cl100k_base.vocab.LICENSE
+  ```
+
+- **Resolved at run time.** The plugin picks the folder for the operating system and processor it
+  runs on. The binary is a file on disk and is run where it lies; if its executable bit got lost on
+  the way it is set, and if that is not possible (a plugin directory the user may not write) the
+  binary is copied once to `<IDE system directory>/cfc-intellij/<cfc version>/<target>/` and run
+  from there.
+- **Verified at run time.** Before its first use (and again when the file changes) the executable
+  is asked `cfc version --json`. It is used only if it writes schema version 1 and has the
+  features the plugin relies on; otherwise the plugin says what is wrong and points to the settings.
+
+To bundle another `cfc` release, change the version and the checksums in
+`gradle/cfc-binaries.properties`.
+
+## Documentation
+
+- [`docs/architecture.md`](docs/architecture.md): the layers and the decisions behind them.
+- [`CHANGELOG.md`](CHANGELOG.md)
+- [`docs/cli.md` of cfc](https://github.com/src-dbgr/context-file-concat/blob/main/docs/cli.md): the
+  interface the plugin talks to.
+
+## License
+
+[MIT](LICENSE). The bundled `cfc` is MIT as well; its license and the one of the `cl100k_base`
+vocabulary it contains are in [`licenses/`](licenses/README.md) and beside each bundled binary.
