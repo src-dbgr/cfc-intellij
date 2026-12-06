@@ -18,6 +18,7 @@ import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
+import io.github.srcdbgr.cfc.testing.shown
 import io.github.srcdbgr.cfc.toolwindow.ContextForm
 import io.github.srcdbgr.cfc.toolwindow.FileTable
 import io.github.srcdbgr.cfc.toolwindow.FormSections
@@ -179,7 +180,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
 
         // The path from the root of the run, without the name of the root that every row would repeat; sorted by it.
         assertEquals(listOf("big.bin", "skipped: too large", "3 MiB"), (0..2).map { cell(0, it).text })
-        assertEquals(listOf("src/main.rs", "embedded", "2 KiB"), (0..2).map { cell(1, it).text })
+        assertEquals(listOf(shown("src/main.rs"), "embedded", "2 KiB"), (0..2).map { cell(1, it).text })
         assertEquals("/work/project/src/main.rs", cell(1, 0).toolTipText)
         assertEquals("Skipped: too large, 3 MiB", cell(0, 1).toolTipText)
         assertEquals("In document", cell(1, 1).toolTipText)

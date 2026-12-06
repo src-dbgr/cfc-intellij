@@ -10,6 +10,7 @@ import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
 import io.github.srcdbgr.cfc.testing.Fixtures
+import io.github.srcdbgr.cfc.testing.shown
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -245,7 +246,8 @@ class ContextGeneratorTest {
             runBlocking { generator.render(selection(directories = listOf("build", "node_modules")), maxOutputBytes = null) }
         }
 
-        assertEquals(listOf("project/build", "project/node_modules"), failure.emptyDirectories)
+        // Shown as cfc would show them: from the name of the root, with the separators of the platform.
+        assertEquals(listOf(shown("project/build"), shown("project/node_modules")), failure.emptyDirectories)
     }
 
     // --- nothing to embed ------------------------------------------------------------------------
