@@ -1,0 +1,92 @@
+package io.github.srcdbgr.cfc.notification
+
+import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.text.StringUtil
+import io.github.srcdbgr.cfc.CfcBundle
+import io.github.srcdbgr.cfc.client.model.BinaryProblem
+import io.github.srcdbgr.cfc.client.model.CfcBinaryException
+import io.github.srcdbgr.cfc.client.model.CfcErrorKind
+import io.github.srcdbgr.cfc.client.model.CfcException
+import io.github.srcdbgr.cfc.client.model.CfcFailedException
+import io.github.srcdbgr.cfc.client.model.CfcProtocolException
+import io.github.srcdbgr.cfc.client.model.CfcSchemaException
+import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.SkipReason
+import io.github.srcdbgr.cfc.client.model.Skipped
+import org.jetbrains.annotations.Nls
+import java.text.NumberFormat
+
+/**
+ * How the values of the client are worded for a person: the one place that maps a skip reason, an
+ * error kind or a binary problem to a text of the bundle. Notifications and the tool window both
+ * word them here, so they say the same.
+ */
+object Presentation {
+    @NlsSafe
+    fun size(bytes: Long): String = StringUtil.formatFileSize(bytes)
+
+    @NlsSafe
+    fun count(number: Long): String = NumberFormat.getIntegerInstance().format(number)
+
+    @Nls
+    fun skipReason(skipped: Skipped): String = when (skipped.reason) {
+        SkipReason.BINARY -> CfcBundle.message("skip.binary")
+        SkipReason.TOO_LARGE -> skipped.size?.let { CfcBundle.message("skip.too.large.size", size(it)) } ?: CfcBundle.message("skip.too.large")
+        SkipReason.UNREADABLE -> skipped.message?.let { CfcBundle.message("skip.unreadable.message", it) } ?: CfcBundle.message("skip.unreadable")
+        SkipReason.DIRECTORY -> CfcBundle.message("skip.directory")
+        SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.link.out.of.project")
+        SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.special.file")
+        SkipReason.OTHER -> skipped.wireReason
+    }
+
+    /** `In document`, or why not. */
+    @Nls
+    fun status(file: FileEntry): String {
+        val skipped = file.skipped ?: return CfcBundle.message("status.in.document")
+        return CfcBundle.message("status.skipped", skipReason(skipped))
+    }
+
+    /** A short title for a failure. */
+    @Nls
+    fun failureTitle(failure: CfcException): String = when (failure) {
+        is CfcBinaryException -> CfcBundle.message("failure.title.binary")
+        is CfcFailedException -> when (failure.error.kind) {
+            CfcErrorKind.INVALID_PATTERN -> CfcBundle.message("failure.title.invalid.pattern")
+            CfcErrorKind.OUTPUT_TOO_LARGE -> CfcBundle.message("failure.title.too.large")
+            CfcErrorKind.WRITE -> CfcBundle.message("failure.title.write")
+            CfcErrorKind.IO, CfcErrorKind.INVALID_UTF8 -> CfcBundle.message("failure.title.read")
+            CfcErrorKind.OUTSIDE_PROJECT, CfcErrorKind.NOT_A_FILE -> CfcBundle.message("failure.title.selection")
+            CfcErrorKind.CANCELLED -> CfcBundle.message("failure.title.cancelled")
+            CfcErrorKind.USAGE, CfcErrorKind.INTERNAL, CfcErrorKind.UNKNOWN -> CfcBundle.message("failure.title.generic")
+        }
+        is CfcProtocolException, is CfcSchemaException -> CfcBundle.message("failure.title.protocol")
+    }
+
+    /** What went wrong, in a sentence or two. */
+    @Nls
+    fun failureText(failure: CfcException): String = when (failure) {
+        is CfcBinaryException -> binaryProblem(failure.problem)
+        is CfcFailedException -> when (failure.error.kind) {
+            CfcErrorKind.OUTPUT_TOO_LARGE ->
+                failure.error.limit?.let { CfcBundle.message("failure.too.large.limit", size(it)) } ?: failure.error.message
+            // A usage error is the plugin's own doing, not the user's: say so and show what cfc said.
+            CfcErrorKind.USAGE -> CfcBundle.message("failure.usage", failure.error.message)
+            else -> failure.error.message
+        }
+        is CfcSchemaException -> CfcBundle.message("failure.schema", failure.found, failure.supported)
+        is CfcProtocolException -> CfcBundle.message("failure.protocol", failure.message.orEmpty())
+    }
+
+    @Nls
+    fun binaryProblem(problem: BinaryProblem): String = when (problem) {
+        is BinaryProblem.CustomNotFound -> CfcBundle.message("binary.custom.not.found", problem.path)
+        is BinaryProblem.CustomNotExecutable -> CfcBundle.message("binary.custom.not.executable", problem.path)
+        is BinaryProblem.UnsupportedPlatform -> CfcBundle.message("binary.unsupported.platform", problem.osName, problem.osArch)
+        is BinaryProblem.BundleMissing -> CfcBundle.message("binary.bundle.missing", problem.target, problem.expectedAt.orEmpty())
+        is BinaryProblem.InstallFailed -> CfcBundle.message("binary.install.failed", problem.path, problem.detail)
+        is BinaryProblem.NotRunnable -> CfcBundle.message("binary.not.runnable", problem.path, problem.detail)
+        is BinaryProblem.IncompatibleSchema -> CfcBundle.message("binary.incompatible.schema", problem.path, problem.found, problem.supported)
+        is BinaryProblem.MissingFeatures ->
+            CfcBundle.message("binary.missing.features", problem.path, problem.version, problem.missing.sorted().joinToString(", "))
+    }
+}

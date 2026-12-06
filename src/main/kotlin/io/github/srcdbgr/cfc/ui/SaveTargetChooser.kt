@@ -1,0 +1,24 @@
+package io.github.srcdbgr.cfc.ui
+
+import com.intellij.openapi.fileChooser.FileChooserFactory
+import com.intellij.openapi.fileChooser.FileSaverDescriptor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
+import io.github.srcdbgr.cfc.CfcBundle
+import io.github.srcdbgr.cfc.client.model.CfcFormat
+import java.nio.file.Path
+
+/** The "Save As" dialog for a document. To be called on the UI thread. */
+object SaveTargetChooser {
+    /** @return the file to write, or `null` if the user changed their mind */
+    fun choose(project: Project, format: CfcFormat): Path? {
+        val descriptor = FileSaverDescriptor(
+            CfcBundle.message("save.dialog.title"),
+            CfcBundle.message("save.dialog.description"),
+            format.fileExtension,
+        )
+        val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
+        val wrapper = dialog.save(project.guessProjectDir(), "${project.name}-context.${format.fileExtension}") ?: return null
+        return wrapper.file.toPath()
+    }
+}
