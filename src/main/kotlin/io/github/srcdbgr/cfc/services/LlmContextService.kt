@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Service(Service.Level.PROJECT)
 class LlmContextService(private val project: Project, private val coroutineScope: CoroutineScope) {
     private val notifier = CfcNotifier(project, project.service<UserPrompts>())
-    private val resolver = ContextRequestResolver(project)
+    private val resolver = ContextRequestResolver(project, capabilities = { CfcService.getInstance().client.capabilities() })
     private val progress = BackgroundProgress(project)
     private val running = AtomicBoolean()
 
