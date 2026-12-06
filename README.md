@@ -1,5 +1,7 @@
 # CFC LLM Context
 
+[![JetBrains Marketplace](https://img.shields.io/jetbrains/plugin/v/37120-cfc-llm-context?label=JetBrains%20Marketplace)](https://plugins.jetbrains.com/plugin/37120-cfc-llm-context)
+
 A plugin for JetBrains IDEs that turns files and folders of a project into **one document for a
 language model**: a header, the directory tree and the files, as plain text, Markdown or XML.
 
@@ -152,9 +154,8 @@ default is redundant and harmless. It stays for as long as a `cfc` that needs it
 
 ## Install
 
-- **From JetBrains Marketplace** (once the plugin is listed there): **Settings | Plugins |
-  Marketplace**, search for "CFC LLM Context", **Install**.
-  <!-- The address of the listing, when there is one: https://plugins.jetbrains.com/plugin/<number>-cfc-llm-context -->
+- **From [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37120-cfc-llm-context)**:
+  **Settings | Plugins | Marketplace**, search for "CFC LLM Context", **Install**.
 - **From a zip**: take `cfc-intellij-<version>-signed.zip` from the
   [releases on GitHub](https://github.com/src-dbgr/cfc-intellij/releases) (or build one, see below),
   then **Settings | Plugins | ⚙ | Install Plugin from Disk…**, choose the zip, and restart the IDE
