@@ -20,6 +20,7 @@ import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.model.SkipReason
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.client.process.CfcProcessRunner
 import io.github.srcdbgr.cfc.client.process.PlatformProcessRunner
 import io.github.srcdbgr.cfc.client.process.ProcessObserver
@@ -487,6 +488,28 @@ class CfcIntegrationTest {
         assertEquals(listOf("project/build"), copied.emptyDirectories)
         assertEquals(listOf("project/build"), saved.emptyDirectories)
         assertFalse(Files.exists(output))
+    }
+
+    @Test
+    fun `a root whose every entry is hidden by an ignore file above it yields no document, and the ignore file is named`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc that reads the ignore files above its root", binary.capabilities.directoriesInFiles)
+        // The plugin roots a run at the repository, so it does not make such a run itself; a cfc may still say so.
+        val repository = Files.createDirectory(outside.resolve("above"))
+        Files.createDirectory(repository.resolve(".git"))
+        val ignoreFile = Files.writeString(repository.resolve(".gitignore"), "*\n")
+        val inner = SampleProject(Files.createDirectory(repository.resolve("inner"))).root
+        val generator = ContextGenerator(client)
+        val everything = request(ContextScope.Directory(inner))
+
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(everything, maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(everything, outside.resolve("new.txt")) } }
+
+        assertEquals(listOf(ignoreFile.toString()), copied.ignoreFilesAbove)
+        assertEquals(listOf(ignoreFile.toString()), saved.ignoreFilesAbove)
+        assertFalse(Files.exists(outside.resolve("new.txt")))
+        val preview = generator.preview(everything)
+        assertEquals(0, preview.selectedCount)
+        assertEquals(WarningKind.IGNORED_FROM_ABOVE, preview.warnings.single().kind)
     }
 
     @Test
