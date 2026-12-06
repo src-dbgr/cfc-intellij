@@ -1,0 +1,11 @@
+.gradle/
+build/
+buildSrc/build/
+buildSrc/.gradle/
+.idea/
+*.iml
+out/
+.intellijPlatform/
+.kotlin/
+.DS_Store
+local.properties
