@@ -188,6 +188,9 @@ tasks {
         // (The tests inside the IDE find it as an installed plugin does: in the sandbox, beside its jar.)
         val bundle = extractCfcBinaries.flatMap { it.bundleDirectory }
         inputs.dir(bundle).withPropertyName("cfcBundle").withPathSensitivity(PathSensitivity.RELATIVE)
+        // Which cfc the tests run is an input of theirs: results with one are not results with another.
+        inputs.property("cfcTestBinary", providers.environmentVariable("CFC_TEST_BINARY").orElse(""))
+        providers.environmentVariable("CFC_TEST_BINARY").orNull?.let { inputs.file(it).withPropertyName("cfcTestBinaryFile") }
         jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dcfc.test.bundle=${bundle.get().asFile.absolutePath}") }
     }
 }

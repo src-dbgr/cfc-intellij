@@ -163,6 +163,23 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val notification = notifications.single()
         assertEquals(NotificationType.WARNING, notification.type)
         assertEquals("No file to embed", notification.title)
+        // Which folder, and why, and what to do: with every cfc.
+        assertTrue(notification.content, notification.content.contains("${sample.root.fileName}/build"))
+        assertTrue(notification.content, notification.content.contains("an ignore file or a pattern hides them"))
+        assertTrue(notification.content, notification.content.contains("select the file itself"))
+    }
+
+    fun `test an ignored folder beside a folder with files is named among what was skipped, by a cfc that reports it`() {
+        val reportsIgnored = await { CfcService.getInstance().probe(CfcSettings.getInstance().customBinaryPath) }.capabilities.directoriesInFiles
+
+        copy(selection("src", "build"))
+
+        assertTrue(clipboard().contains("fn main() {}"))
+        assertFalse(clipboard().contains("ignored by .gitignore"))
+        val content = notifications.single().content
+        assertTrue(content, content.startsWith("2 files · "))
+        // cfc 0.6.0 is not given the folder (its files are resolved beforehand), so it has nothing to say about it.
+        assertEquals(content, reportsIgnored, content.contains("build (an ignored folder"))
     }
 
     fun `test a selection across two repositories is refused with the two, and nothing is run`() {
