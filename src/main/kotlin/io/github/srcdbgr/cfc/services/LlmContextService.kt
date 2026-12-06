@@ -119,7 +119,7 @@ class LlmContextService(private val project: Project, private val coroutineScope
             }
             return progress.run(title) { listener -> operation(request, listener) }
         } catch (e: NothingToEmbedException) {
-            notifier.nothingToEmbed(e.emptyDirectories)
+            notifier.nothingToEmbed(e.emptyDirectories, e.ignoreFilesAbove)
         } catch (e: CfcFailedException) {
             if (e.error.kind == CfcErrorKind.OUTPUT_TOO_LARGE && onTooLarge != null) onTooLarge(e.error.limit) else notifier.failed(e)
         } catch (e: CfcException) {

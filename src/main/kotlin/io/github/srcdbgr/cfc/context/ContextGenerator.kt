@@ -6,6 +6,7 @@ import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcOptions
+import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.FileEntry
@@ -13,6 +14,7 @@ import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.model.SkipReason
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -40,6 +42,11 @@ class NothingToEmbedException(
      * the document would show them.
      */
     val emptyDirectories: List<String> = emptyList(),
+    /**
+     * The ignore files above the root that hide every entry of it, if cfc says that this is why
+     * there is nothing: absolute paths.
+     */
+    val ignoreFilesAbove: List<String> = emptyList(),
 ) : Exception("No file to embed")
 
 /**
@@ -73,7 +80,7 @@ class ContextGenerator(private val client: CfcClient) {
         if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
         // Whether the document holds anything shows in the document: it is in memory and is simply not handed out.
         val result = concat(resolved.options, ConcatDestination.InResult, maxOutputBytes, skippedFiles(), onProgress)
-        if (result.embeddedCount == 0) throw NothingToEmbedException(ignoredDirectories(result.files))
+        if (result.embeddedCount == 0) throw nothingToEmbed(result.files, result.warnings)
         return result
     }
 
@@ -95,12 +102,12 @@ class ContextGenerator(private val client: CfcClient) {
         val replaces = withContext(Dispatchers.IO) { Files.exists(file) }
         if (replaces && resolved.selectsFiles == null) {
             val plan = client.plan(resolved.options, FileFilter.first(MAX_LISTED_FILES) { it.skipped?.reason == SkipReason.IGNORED }, onProgress)
-            if (plan.selectedCount == 0) throw NothingToEmbedException(ignoredDirectories(plan.files))
+            if (plan.selectedCount == 0) throw nothingToEmbed(plan.files, plan.warnings)
         }
         val result = concat(resolved.options, ConcatDestination.ToFile(file), null, skippedFiles(), onProgress)
         if (!replaces && result.embeddedCount == 0) {
             withContext(Dispatchers.IO) { Files.deleteIfExists(file) }
-            throw NothingToEmbedException(ignoredDirectories(result.files))
+            throw nothingToEmbed(result.files, result.warnings)
         }
         return result
     }
@@ -184,9 +191,15 @@ class ContextGenerator(private val client: CfcClient) {
     private fun ancestors(relativePath: String): Sequence<String> =
         generateSequence(relativePath.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
 
-    /** The directories cfc reports as named and not listed by its scan, as the document would show them. */
-    private fun ignoredDirectories(files: List<FileEntry>): List<String> =
-        files.filter { it.skipped?.reason == SkipReason.IGNORED }.map { it.displayPath }
+    /**
+     * Nothing to embed, with what cfc says about why: the named directories its scan does not
+     * list (as the document would show them), and the ignore files above the root that hide
+     * everything.
+     */
+    private fun nothingToEmbed(files: List<FileEntry>, warnings: List<CfcWarning>) = NothingToEmbedException(
+        emptyDirectories = files.filter { it.skipped?.reason == SkipReason.IGNORED }.map { it.displayPath },
+        ignoreFilesAbove = warnings.filter { it.kind == WarningKind.IGNORED_FROM_ABOVE }.mapNotNull { it.path },
+    )
 
     /** The files a notification names: those whose content is not in the document. */
     private fun skippedFiles(): FileFilter = FileFilter.first(MAX_LISTED_FILES) { it.skipped != null }

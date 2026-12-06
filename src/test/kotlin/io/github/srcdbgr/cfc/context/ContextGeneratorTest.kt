@@ -204,6 +204,23 @@ class ContextGeneratorTest {
     }
 
     @Test
+    fun `an ignore file above the root that hides everything is named when there is nothing to embed`() {
+        concatOutput = Fixtures.text("next-concat-ignored-from-above.json")
+        planOutput = Fixtures.text("next-plan-ignored-from-above.json")
+
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(wholeRoot, maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, earlierFile()) } }
+        val savedNew = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, newFile()) } }
+
+        listOf(copied, saved, savedNew).forEach { failure ->
+            assertEquals(listOf("/work/above/.gitignore"), failure.ignoreFilesAbove)
+            assertEquals(emptyList<String>(), failure.emptyDirectories)
+        }
+        // A preview is still answered, and carries the warning for whoever shows it.
+        assertEquals("/work/above/.gitignore", runBlocking { generator.preview(wholeRoot) }.warnings.single().path)
+    }
+
+    @Test
     fun `folders without a file in the plan are named when there is nothing to embed, by a cfc that takes files only`() {
         val failure = assertThrows(NothingToEmbedException::class.java) {
             runBlocking { generator.render(selection(directories = listOf("build", "node_modules")), maxOutputBytes = null) }

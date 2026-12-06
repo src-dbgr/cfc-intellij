@@ -11,9 +11,11 @@ import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
+import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import org.jetbrains.annotations.Nls
 import java.text.NumberFormat
 
@@ -38,6 +40,7 @@ object Presentation {
         SkipReason.LINK_OUT_OF_PROJECT -> CfcBundle.message("skip.link.out.of.project")
         SkipReason.SPECIAL_FILE -> CfcBundle.message("skip.special.file")
         SkipReason.IGNORED -> CfcBundle.message("skip.ignored")
+        SkipReason.VCS_METADATA -> CfcBundle.message("skip.vcs.metadata")
         SkipReason.OTHER -> skipped.wireReason
     }
 
@@ -46,6 +49,14 @@ object Presentation {
     fun status(file: FileEntry): String {
         val skipped = file.skipped ?: return CfcBundle.message("status.in.document")
         return CfcBundle.message("status.skipped", skipReason(skipped))
+    }
+
+    /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
+    @Nls
+    fun warning(warning: CfcWarning): String = when (warning.kind) {
+        WarningKind.IGNORED_FROM_ABOVE -> warning.path?.let { CfcBundle.message("warning.ignored.from.above", it) } ?: warning.message
+        WarningKind.OUTPUT_IN_PROJECT -> warning.path?.let { CfcBundle.message("warning.output.in.project", it) } ?: warning.message
+        WarningKind.OTHER -> warning.message
     }
 
     /** A short title for a failure. */
@@ -57,7 +68,7 @@ object Presentation {
             CfcErrorKind.OUTPUT_TOO_LARGE -> CfcBundle.message("failure.title.too.large")
             CfcErrorKind.WRITE -> CfcBundle.message("failure.title.write")
             CfcErrorKind.IO, CfcErrorKind.INVALID_UTF8 -> CfcBundle.message("failure.title.read")
-            CfcErrorKind.OUTSIDE_PROJECT, CfcErrorKind.NOT_A_FILE -> CfcBundle.message("failure.title.selection")
+            CfcErrorKind.OUTSIDE_PROJECT, CfcErrorKind.NOT_A_FILE, CfcErrorKind.VCS_METADATA -> CfcBundle.message("failure.title.selection")
             CfcErrorKind.CANCELLED -> CfcBundle.message("failure.title.cancelled")
             CfcErrorKind.USAGE, CfcErrorKind.INTERNAL, CfcErrorKind.UNKNOWN -> CfcBundle.message("failure.title.generic")
         }

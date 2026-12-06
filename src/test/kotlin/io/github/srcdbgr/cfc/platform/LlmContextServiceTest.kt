@@ -13,6 +13,11 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.WarningKind
+import io.github.srcdbgr.cfc.notification.CfcNotifier
+import io.github.srcdbgr.cfc.notification.UserPrompts
+import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
@@ -320,5 +325,34 @@ class LlmContextServiceTest : BasePlatformTestCase() {
 
     private companion object {
         const val BEFORE = "what was on the clipboard before"
+    }
+
+    // --- the wording of what cfc says about an empty run -----------------------------------------
+
+    fun `test an ignore file above the root that hides everything is named, with what to do about it`() {
+        val prompts = object : UserPrompts {
+            override fun openSettings() = Unit
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+
+        CfcNotifier(project, prompts).nothingToEmbed(emptyDirectories = emptyList(), ignoreFilesAbove = listOf("/home/me/.gitignore"))
+
+        val notification = notifications.single()
+        assertEquals("No file to embed", notification.title)
+        assertTrue(notification.content, notification.content.contains("An ignore file above the root of the run hides everything in it"))
+        assertTrue(notification.content, notification.content.contains("/home/me/.gitignore"))
+        assertTrue(notification.content, notification.content.contains("switch off \"Respect .gitignore\""))
+    }
+
+    fun `test a warning is worded by its kind, and one of an unknown kind as cfc worded it`() {
+        fun warning(kind: String, path: String?) = CfcWarning(WarningKind.fromWireName(kind), kind, "as cfc said it", path)
+
+        assertEquals(
+            "Everything is hidden by the ignore file /repo/.gitignore, which lies above the root of the run.",
+            Presentation.warning(warning("ignored_from_above", "/repo/.gitignore")),
+        )
+        assertTrue(Presentation.warning(warning("output_in_project", "/p/out.txt")).contains("/p/out.txt"))
+        assertEquals("as cfc said it", Presentation.warning(warning("something_new", "/p")))
+        assertEquals("as cfc said it", Presentation.warning(warning("ignored_from_above", null)))
     }
 }

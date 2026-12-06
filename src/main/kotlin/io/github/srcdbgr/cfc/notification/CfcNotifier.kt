@@ -59,10 +59,16 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
      * No file passes the filters and the ignore files: nothing was copied or written.
      *
      * @param emptyDirectories the selected folders that are known to hold nothing for a document (they are ignored)
+     * @param ignoreFilesAbove the ignore files above the root that hide everything in it, if that is the reason
      */
-    fun nothingToEmbed(emptyDirectories: List<String>) {
+    fun nothingToEmbed(emptyDirectories: List<String>, ignoreFilesAbove: List<String>) {
         val text = buildString {
             append(CfcBundle.message("notification.nothing.to.embed.text"))
+            if (ignoreFilesAbove.isNotEmpty()) {
+                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.ignore.files"))
+                ignoreFilesAbove.take(MAX_LISTED).forEach { append("<br>&nbsp;&nbsp;").append(StringUtil.escapeXmlEntities(it)) }
+                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.ignore.files.hint"))
+            }
             if (emptyDirectories.isNotEmpty()) {
                 append("<br>").append(CfcBundle.message("notification.nothing.to.embed.folders"))
                 emptyDirectories.take(MAX_LISTED).forEach { append("<br>&nbsp;&nbsp;").append(StringUtil.escapeXmlEntities(it)) }
@@ -119,7 +125,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
                 append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", result.skippedCount - named.size))
             }
         }
-        result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(it.message)) }
+        result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(Presentation.warning(it))) }
     }
 
     private fun settingsAction(): NotificationAction =

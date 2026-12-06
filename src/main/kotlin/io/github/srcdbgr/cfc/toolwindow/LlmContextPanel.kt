@@ -8,6 +8,7 @@ import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import io.github.srcdbgr.cfc.CfcBundle
+import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.presentation.Presentation
@@ -109,7 +110,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        ) + listed(plan.files.size, plan.selectedCount + plan.leftOutCount)
+        ) + listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings)
         table.show(plan.files)
     }
 
@@ -127,9 +128,12 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         } else {
             CfcBundle.message("toolwindow.summary.measured", Presentation.size(result.bytes), result.embeddedCount, result.skippedCount)
         }
-        summary.text += listed(result.files.size, result.embeddedCount + result.skippedCount)
+        summary.text += listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings)
         table.show(result.files)
     }
+
+    /** What the run warns about: why there is nothing, for one. */
+    private fun said(warnings: List<CfcWarning>): String = warnings.joinToString("") { " " + Presentation.warning(it) }
 
     /** Says so if the table holds fewer files than the run has: a result keeps a bounded number of them. */
     private fun listed(shown: Int, total: Int): String =
