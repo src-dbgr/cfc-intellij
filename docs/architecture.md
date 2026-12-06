@@ -155,6 +155,8 @@ The pattern `.git` that is always ignored by default belongs to the fallback as 
   kept: expanding a folder keeps paths below that folder, a preview keeps the first 20,000
   entries, a copy or save keeps the skipped ones. Fields the schema does not describe are skipped
   unread.
+- **Sizes are said in one unit system**, powers of 1024 (`8 MiB`), which is how `cfc` counts and how
+  the settings are typed (`8M`); `Presentation.size` is the one place that words a size.
 - **Limits.** The answer of `version` is read up to 64 KiB, which also bounds what a configured
   path that is no `cfc` can make the plugin read (the process is then ended). A document for the
   clipboard is never asked for beyond 32 MiB (`--max-output`), whatever the setting, and its field

@@ -17,7 +17,11 @@ looks like is decided by `cfc`, in the IDE exactly as at a shell.
 
 Select any files and folders, then:
 
-- **Copy as LLM Context** puts the document on the clipboard.
+- **Copy as LLM Context** puts the document on the clipboard. Its shortcut is
+  **Ctrl+Alt+Shift+Z** (Windows, Linux) and **⌥⇧⌘Z** (macOS). Like every action on files it acts
+  on what has the focus: the selection of the Project view, or the file of the editor you are in.
+  (The combination is free in the default keymaps of the IDEs the plugin was checked against; you
+  can change it under Settings | Keymap, where "Save LLM Context As…" can be given one as well.)
 - **Save LLM Context As…** asks for a file and writes the document there. The file is only ever
   replaced by a complete document. The dialog opens in your home directory, outside the project: a
   document that is saved into the project would be embedded by the next run.
@@ -25,8 +29,11 @@ Select any files and folders, then:
 Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
 and which files were skipped, and why (binary, too large, unreadable).
 
-A document larger than the configured maximum (8 MiB by default) is not copied to the clipboard;
-the notification offers **Save to File Instead…**, and a file has no limit.
+A document larger than the configured maximum (8 MiB by default) is not copied to the clipboard.
+The notification says about how large it would be and offers **Save to File Instead…** (a file
+has no limit), **Narrow in LLM Context** (the tool window opens with the selection of the Project
+view as its source, for filters) and **Configure…**. Sizes are shown in the units the settings are
+typed in everywhere: `8M` in a field is 8 MiB in a message.
 
 ### In the tool window "LLM Context"
 
@@ -69,7 +76,8 @@ scanned without need. What that takes depends on the `cfc` in use:
   left out also when the project is `repo/backend`, because `cfc` reads the ignore files up to the
   root of the repository itself. A repository *inside* the project (a nested clone) is a root of
   its own.
-- **A `cfc` that reads ignore files from its root downwards only** (the bundled 0.6.0). **The root
+- **A `cfc` that reads ignore files from its root downwards only** (0.6.0, if you set the path of
+  one in the settings; the bundled `cfc` is newer). **The root
   is the root of the repository** (the nearest directory upwards with a `.git`), also when the
   project is a folder below it, and also when you select a single folder: only so do the ignore
   files of the repository apply (`.env`, `target/`, keys are not embedded). The paths in the
@@ -99,8 +107,8 @@ What follows where the root is larger than what you selected:
   tree is switched on. For a part of the root that would be the wrong tree: one small file would
   carry the listing of a whole repository. So a document of a selection has the tree of **what is
   embedded** (the files of the document and the folders that lead to them) if the `cfc` in use can
-  restrict its tree (`--tree selection`, in versions after 0.6.0), and **no tree** with a `cfc`
-  that cannot, such as the bundled 0.6.0.
+  restrict its tree (`--tree selection`, in versions after 0.6.0, as the bundled one), and **no
+  tree** with a `cfc` that cannot.
 - **Folders are embedded as `cfc` sees them**: ignore files and "always ignore" respected. A folder
   that an ignore file or a pattern hides therefore holds nothing for a document. A `cfc` after
   0.6.0 reports such a folder as skipped ("an ignored folder"); with 0.6.0 it is silently empty
