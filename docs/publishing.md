@@ -13,8 +13,9 @@ four environment variables, and the release workflow gets them from the secrets 
 
 Without `CERTIFICATE_CHAIN` the task `signPlugin` is skipped, so `./gradlew build` works on every
 machine. Publishing is stricter: `publishPlugin` refuses, in the build itself, unless all four are
-set (an empty one counts as missing), and the only file it uploads is the signed one. So nothing
-is published unsigned, from a workflow or from a shell.
+set (an empty one counts as missing), and the only file it uploads is the signed one, which has to
+hold the same files as the zip of this build (a signed zip left over from an earlier build is
+refused). So nothing is published unsigned or stale, from a workflow or from a shell.
 
 ## 1. The signing key and the certificate (once)
 
@@ -166,8 +167,9 @@ The workflow `.github/workflows/release.yml` then runs three jobs:
    that the tag is the version and that the version is spelled as above, takes the change notes,
    builds, tests, runs the Plugin Verifier, and passes the zip on.
 2. **Sign and publish**, from a clean checkout and with the four secrets: it signs that very zip,
-   checks the signature, and publishes it on the Marketplace. It builds nothing and runs no test,
-   so what is published is the file that was tested and verified.
+   checks the signature, and publishes it on the Marketplace. It runs Gradle, and so compiles the
+   build logic (`buildSrc`, `build.gradle.kts`), but it compiles no code of the plugin and runs no
+   test: what is published is the file that was tested and verified.
 3. **GitHub release**: the signed zip and the change notes, marked as a pre-release for a beta or
    a release candidate.
 
