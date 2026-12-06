@@ -8,8 +8,12 @@ form, progress, cancellation, the clipboard, notifications, settings.
 
 Everything is below `io.github.srcdbgr.cfc`. Every package has a rank, and a file imports from its
 own package and from packages of a **lower** rank only; packages of one rank do not know each
-other. So there is no cycle between packages. `LayeringTest` reads the imports of every source file
-and fails the build on a violation; the list below is the list of that test.
+other. So there is no cycle between packages. `LayeringTest` reads every source file and fails the
+build on a reference upwards or sideways, be it an import or a qualified name in the code; the list
+below is the list of that test. (It reads text: a reference that names no package, such as one
+through reflection over a string, it cannot see.) The same test holds the client and the use cases
+free of the IDE: nothing in `client.*` or `context` refers to `com.intellij`, except
+`client.process`, which runs the process with the platform's API.
 
 | Rank | Package            | Responsibility                                                                                    |
 | ---- | ------------------ | ------------------------------------------------------------------------------------------------- |
@@ -22,7 +26,7 @@ and fails the build on a violation; the list below is the list of that test.
 | 5    | `client.binary`    | Which executable: `BundleManifest` and `BundledTarget` (what is bundled, as the build says), `BundledBinaryInstaller` (make it runnable), `CfcBinaryResolver` (custom path or bundle), `CfcBinaryVerifier` (`version --json`), `CachingBinaryProvider`, `VerifiedBinary`. |
 | 6    | `client`           | `CfcClient`: the commands as suspending functions on the verified binary, and what it can do.     |
 | 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save). No IDE. |
-| 8    | `settings`         | State only: `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers).    |
+| 8    | `settings`         | State only: `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers, and the conversion between the model and what the IDE stores). |
 | 9    | `presentation`     | `Presentation`, `FormatNames`: the one mapping from model values to texts.                         |
 | 10   | `notification`     | `CfcNotifier` (what a run did or why it did not) and `UserPrompts`, the interface through which a notification asks for a dialog. |
 | 11   | `services`         | `CfcService` (application; the composition root of the client), `LlmContextService` (project; the use cases) and its parts: `ContextRequestResolver`, `BackgroundProgress`, `ClipboardWriter`, `ProjectDirectory`. |
@@ -40,12 +44,14 @@ Two places invert a dependency instead of pointing upwards:
 
 ## Single sources of truth
 
-- **One definition of the filters.** `CfcFilters` is the only class that lists the filters and
-  layout options. The form of the tool window edits one, the project persists one as it is (the
-  class carries the annotations of the IDE's serializer, so there is no second class for
-  storage), and `CfcOptions` carries one to `CfcArguments`, the only place where an option gets
-  its name. `plan` and `concat` are built from the same options, so a preview is the preview of
-  exactly the run that follows.
+- **One definition of the filters.** `CfcFilters` is the class the plugin works with: the form of
+  the tool window edits one, and `CfcOptions` carries one to `CfcArguments`, the only place where
+  an option gets its name. `plan` and `concat` are built from the same options, so a preview is the
+  preview of exactly the run that follows. The model is immutable and knows no IDE, and the IDE's
+  serializer wants properties it can assign, so what a project stores is a state class of its own
+  (`CfcProjectSettings.FiltersState`) that repeats the properties, with the conversion beside it.
+  That is the one repetition; a test compares the two sets of properties, so a filter cannot be
+  added to one and forgotten in the other.
 - **One description of the bundle.** `gradle/cfc-binaries.properties` pins the version and, per
   target, the operating system, the processor and the checksum of the archive. The build downloads
   by it and generates `cfc-bundle.properties` from it; the plugin reads that and has no list of
@@ -105,9 +111,12 @@ With both, a run of a selection names its files and does not show the project, w
 writes one of them at most, and never the default scope, which a `cfc` from before the option
 does not know.
 
-A document without the content of any file is not produced (`NothingToEmbedException`): a copy
-checks the result before it touches the clipboard, a save asks `cfc plan` first unless it already
-knows, so an earlier file is not replaced by an empty document. The exception carries the selected
+A document without the content of any file is not produced (`NothingToEmbedException`). A copy
+checks the result before it touches the clipboard. A save must not let an earlier file be replaced
+by an empty document, and `cfc` replaces its output file with whatever it was asked to write: so
+where the target exists, `cfc plan` is asked first (unless the answer is known), and where it does
+not, the run is made at once and a document that turns out to hold no file is removed again. A
+save to a new file thus scans the project, and searches it for a content filter, once. The exception carries the selected
 folders that stand for no file (those `cfc` reports as `ignored`, or, in the fallback, those
 without a file in the plan), and the notification names them.
 
@@ -153,21 +162,31 @@ The platform's current guidance for 2024.1 and later is coroutines; `Task.Backgr
 ### Cancellation
 
 Cancellation is coroutine cancellation (the cross of the progress indicator cancels the task's
-job). `PlatformProcessRunner` catches it, closes the standard input of the process (a selection
-that is still being written stops), asks the process to end through `KillableProcessHandler`, and
-**waits for the process** before the cancellation travels on.
+job). `PlatformProcessRunner` catches it, asks the process to end, and **waits for the process**
+before the cancellation travels on. The same is done to a process whose output turned out not to
+be what was expected.
 
-- **On Unix** the handler sends SIGINT, which `cfc` answers by ending cleanly with exit code 130:
-  no partial output, no temporary file.
-- **On Windows** the handler tries to deliver Ctrl-C, which `cfc` answers the same way. Whether it
-  can depends on the process having a console the platform can attach to; if it cannot, the
-  platform ends the process outright. This path could not be exercised on the development machine;
-  the tests on Windows accept either outcome and assert the result.
-- **In every case**: a process that has not ended after ten seconds is killed, and the wait after
-  the kill is bounded (five seconds, then a warning in the log and no further waiting). If a
-  process that was made to end exited with anything but 130 or 0, it could not tidy up, and the
-  plugin removes the temporary file `cfc` documents (`.<name>.<pid>.<n>.tmp` beside the output
-  file), which with the process id is known to be the file of that process.
+- **The standard input is not touched.** A selection may still be on its way to a process that does
+  not read it; closing or flushing that stream waits for the write, and the request to end would
+  never be made. (`ProcessHandler.destroyProcess` flushes first, so it is not used.) The write
+  fails and ends when the process is gone.
+- **On Unix** the process is sent SIGTERM directly, which `cfc` answers by ending cleanly with exit
+  code 130: no partial output, no temporary file.
+- **On Windows** the JDK could only end a process outright, so `KillableProcessHandler` is asked: it
+  delivers Ctrl-C, which `cfc` answers the same way, if the process has a console the platform can
+  attach to; if not, the platform ends the process outright. This path could not be exercised on
+  the development machine; the tests on Windows accept either outcome and assert the result.
+- **No wait is without a limit.** A process that has not ended after ten seconds is killed (with
+  what it started, which may hold its pipes open); the wait after the kill is five seconds, then
+  there is a warning in the log and no further waiting. A process that has written its whole
+  answer and does not exit is given the same ten seconds.
+- **Tidying up.** If a process that was made to end exited with anything but 130 or 0, it could not
+  tidy up, and the plugin removes the temporary file `cfc` documents (`.<name>.<pid>.<n>.tmp`
+  beside the output file), which with the process id is known to be the file of that process.
+- **A cancellation that comes as `cfc` finishes** stays a cancellation: a cancelled coroutine cannot
+  be handed a result (a value returned to it becomes the `CancellationException` again where it
+  resumes), and the user who cancelled is not told of a success. What `cfc` completed is kept: if
+  it exited with 0 it has written its whole output file, and nothing is removed.
 
 So on every system a cancelled save leaves the earlier file untouched and no temporary file; only
 the way there differs.

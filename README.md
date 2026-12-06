@@ -111,7 +111,7 @@ default is redundant and harmless. It stays for as long as a `cfc` that needs it
 
 - **One run at a time per project.** While a document is being generated, a second request is
   refused with a notification; the first can be cancelled at its progress indicator.
-- **Cancelling** a run interrupts `cfc`, which ends cleanly: no partial document, no temporary file.
+- **Cancelling** a run asks `cfc` to end, which it does cleanly: no partial document, no temporary file.
 - **The clipboard** takes documents up to the configured maximum, and never more than 32 MiB
   (also if the setting is empty): a document for the clipboard is held in memory. Larger documents
   go to a file.
