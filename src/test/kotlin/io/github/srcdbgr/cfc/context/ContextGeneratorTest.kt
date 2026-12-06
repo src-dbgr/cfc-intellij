@@ -16,11 +16,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** How a request becomes cfc invocations; cfc itself is a fake that answers with real outputs. */
 class ContextGeneratorTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
     private val root = Path.of("/work/project")
 
     /** The answers of the fake cfc; a test replaces what it needs another answer for. */
@@ -190,7 +196,7 @@ class ContextGeneratorTest {
         val ignored = selection(directories = listOf("target"))
 
         val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { later.render(ignored, maxOutputBytes = null) } }
-        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { later.save(ignored, Path.of("/work/out.txt")) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { later.save(ignored, earlierFile()) } }
 
         assertEquals(listOf("project/target"), copied.emptyDirectories)
         assertEquals(listOf("project/.git", "project/target"), saved.emptyDirectories)
@@ -214,7 +220,7 @@ class ContextGeneratorTest {
         val nothing = selection(directories = listOf("build"))
 
         assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(nothing, maxOutputBytes = null) } }
-        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(nothing, Path.of("/work/out.txt")) } }
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(nothing, newFile()) } }
 
         assertEquals("only the plans that resolved the folder ran", listOf("plan", "plan"), commands)
     }
@@ -227,28 +233,61 @@ class ContextGeneratorTest {
         assertEquals(emptyList<String>(), named(invocations.last()))
     }
 
-    @Test
-    fun `a file is not written if the run would select nothing`() {
-        planOutput = planOutput.replace("\"selected\":5", "\"selected\":0")
+    // --- saving: an earlier file is never replaced by a document without a file ------------------
 
-        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, Path.of("/work/out.txt")) } }
-        assertThrows(NothingToEmbedException::class.java) {
-            runBlocking { generator.save(selection(files = listOf("a.txt"), filters = CfcFilters(extensions = listOf("rs"))), Path.of("/work/out.txt")) }
-        }
+    private fun earlierFile(): Path = temporary.newFile("out.txt").toPath().also { Files.writeString(it, "the document of an earlier run") }
 
-        assertEquals("cfc was asked what it would select, and not to write", listOf("plan", "plan"), commands)
-    }
+    private fun newFile(): Path = temporary.root.toPath().resolve("new.txt")
 
     @Test
-    fun `a file is written after cfc said that there is something to write`() = runBlocking<Unit> {
-        generator.save(wholeRoot, Path.of("/work/out.txt"))
+    fun `where there is an earlier file, cfc is asked what it would select before it is asked to write`() = runBlocking<Unit> {
+        generator.save(wholeRoot, earlierFile())
 
         assertEquals(listOf("plan", "concat"), commands)
     }
 
     @Test
-    fun `folders that were resolved to files need no second question`() = runBlocking<Unit> {
-        generator.save(selection(directories = listOf("src")), Path.of("/work/out.txt"))
+    fun `an earlier file is not written over if the run would select nothing`() {
+        planOutput = planOutput.replace("\"selected\":5", "\"selected\":0")
+        val earlier = earlierFile()
+
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, earlier) } }
+        assertThrows(NothingToEmbedException::class.java) {
+            runBlocking { generator.save(selection(files = listOf("a.txt"), filters = CfcFilters(extensions = listOf("rs"))), earlier) }
+        }
+
+        assertEquals("cfc was asked what it would select, and not to write", listOf("plan", "plan"), commands)
+        assertEquals("the document of an earlier run", Files.readString(earlier))
+    }
+
+    @Test
+    fun `where there is no earlier file, the run is made at once, without a plan`() = runBlocking<Unit> {
+        generator.save(wholeRoot, newFile())
+        generator.save(selection(files = listOf("a.txt"), filters = CfcFilters(contentContains = "TODO")), newFile())
+
+        assertEquals("the project is scanned, and searched, once", listOf("concat", "concat"), commands)
+    }
+
+    @Test
+    fun `a new file that turned out to hold no file is removed again`() {
+        concatOutput = concatOutput.replace(Regex("\"embedded\":\\d+"), "\"embedded\":0")
+        val file = newFile()
+        // What cfc does when it is asked to write: the fake writes nothing, so the test does.
+        val writing = FakeProcessRunner { invocation ->
+            if (invocation.arguments.first() == "concat") Files.writeString(file, "a header and a tree")
+            FakeProcessRunner.Answer(0, concatOutput)
+        }
+        val version = VersionInfo(1, "0.0.0", emptySet(), emptySet(), emptySet(), CfcCapabilities.REQUIRED)
+        val generator = ContextGenerator(CfcClient({ VerifiedBinary(Path.of("/opt/cfc"), bundled = false, version) }, CfcExecutor(writing)))
+
+        assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(wholeRoot, file) } }
+
+        assertFalse(Files.exists(file))
+    }
+
+    @Test
+    fun `folders that were resolved to files need no second question, whatever is there`() = runBlocking<Unit> {
+        generator.save(selection(directories = listOf("src")), earlierFile())
 
         assertEquals(listOf("plan", "concat"), commands)
     }
@@ -273,7 +312,7 @@ class ContextGeneratorTest {
 
     @Test
     fun `each use case is the cfc run it stands for`() = runBlocking<Unit> {
-        val output = Path.of("/work/out.txt")
+        val output = earlierFile()
         concatOutput = Fixtures.text("concat-document.json")
 
         generator.preview(wholeRoot)

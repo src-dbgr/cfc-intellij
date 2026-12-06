@@ -13,6 +13,9 @@ import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.model.SkipReason
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** Everything that determines a document: where it is taken from and what it is made of. */
@@ -77,17 +80,29 @@ class ContextGenerator(private val client: CfcClient) {
     /**
      * Writes the document to [file], which is replaced only by a complete document. The result lists the files that were skipped.
      *
-     * @throws NothingToEmbedException if no file would be selected; [file] is then not touched
+     * A document without a file is not to replace an earlier one, and cfc writes whatever it is
+     * asked for. So where there is an earlier file, cfc is asked first what the run would select
+     * (unless that is known). Where there is none, the run is simply made, and a document that
+     * turns out to hold no file is removed again: nothing was there to keep, and the project is
+     * not scanned (nor, with a content filter, searched) twice.
+     *
+     * @throws NothingToEmbedException if no file is selected; [file] is then as it was before
      */
     suspend fun save(request: ContextRequest, file: Path, onProgress: ProgressListener? = null): ConcatResult {
         val resolved = resolve(request, onProgress)
         // A file is written by cfc itself, so whether there is anything to write is asked beforehand, unless it is known.
         if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
-        if (resolved.selectsFiles == null) {
+        val replaces = withContext(Dispatchers.IO) { Files.exists(file) }
+        if (replaces && resolved.selectsFiles == null) {
             val plan = client.plan(resolved.options, FileFilter.first(MAX_LISTED_FILES) { it.skipped?.reason == SkipReason.IGNORED }, onProgress)
             if (plan.selectedCount == 0) throw NothingToEmbedException(ignoredDirectories(plan.files))
         }
-        return concat(resolved.options, ConcatDestination.ToFile(file), null, skippedFiles(), onProgress)
+        val result = concat(resolved.options, ConcatDestination.ToFile(file), null, skippedFiles(), onProgress)
+        if (!replaces && result.embeddedCount == 0) {
+            withContext(Dispatchers.IO) { Files.deleteIfExists(file) }
+            throw NothingToEmbedException(ignoredDirectories(result.files))
+        }
+        return result
     }
 
     private suspend fun concat(
