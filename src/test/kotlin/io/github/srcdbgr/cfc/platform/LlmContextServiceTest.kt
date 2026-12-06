@@ -1,8 +1,10 @@
 package io.github.srcdbgr.cfc.platform
 
 import com.intellij.notification.Notification
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -10,6 +12,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcFilters
@@ -27,7 +30,6 @@ import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
-import io.github.srcdbgr.cfc.settings.ToolWindowSettingsListener
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import kotlinx.coroutines.runBlocking
@@ -341,7 +343,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
     fun `test an ignore file above the root that hides everything is named, with what to do about it`() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
-            override fun narrowInToolWindow() = Unit
+            override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
 
@@ -383,34 +385,66 @@ class LlmContextServiceTest : BasePlatformTestCase() {
     fun `test the notification of a document that is too large is short, with or without its size`() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
-            override fun narrowInToolWindow() = Unit
+            override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
         val notifier = CfcNotifier(project, prompts)
 
-        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = 20L shl 20, CfcFormat.PLAIN) {}
-        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = null, CfcFormat.PLAIN) {}
-        notifier.tooLargeForClipboard(limit = null, estimated = null, CfcFormat.PLAIN) {}
+        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = 20L shl 20, CfcFormat.PLAIN, files = null) {}
+        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = null, CfcFormat.PLAIN, files = null) {}
+        notifier.tooLargeForClipboard(limit = null, estimated = null, CfcFormat.PLAIN, files = null) {}
+        // An estimate just over the limit reads like the limit: then the limit alone is said.
+        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = (8L shl 20) + 2000, CfcFormat.PLAIN, files = null) {}
 
         assertEquals(
-            listOf("About 20 MiB; the limit is 8 MiB.", "More than the limit of 8 MiB.", "More than the clipboard limit."),
+            listOf("About 20 MiB; the limit is 8 MiB.", "More than the limit of 8 MiB.", "More than the clipboard limit.", "More than the limit of 8 MiB."),
             notifications.map { it.content },
         )
         assertTrue(notifications.all { it.title == "Too large for the clipboard" && it.content.length < 40 })
     }
 
-    fun `test narrowing sets the tool window to the selection of the Project view and tells an open one`() {
-        val heard = CopyOnWriteArrayList<ToolWindowSettings>()
-        project.messageBus.connect(testRootDisposable).subscribe(ToolWindowSettingsListener.TOPIC, ToolWindowSettingsListener { heard += it })
-        val settings = CfcProjectSettings.getInstance(project)
-        settings.toolWindow = ToolWindowSettings(ScopeMode.DIRECTORY, "", CfcFilters(extensions = listOf("kt")))
-        try {
-            ApplicationManager.getApplication().invokeAndWait { project.getService(UserPrompts::class.java).narrowInToolWindow() }
+    fun `test a size just below a unit is said in that unit, not as 1,024 of the one below`() {
+        fun decimal(value: Double) = java.text.DecimalFormat("#,##0.##").format(value)
 
-            // The source changes; the filters the user had stay.
-            val expected = ToolWindowSettings(ScopeMode.PROJECT_VIEW_SELECTION, "", CfcFilters(extensions = listOf("kt")))
-            assertEquals(expected, settings.toolWindow)
-            assertEquals(listOf(expected), heard.toList())
+        assertEquals("1 MiB", Presentation.size((1L shl 20) - 1))
+        assertEquals("1 GiB", Presentation.size((1L shl 30) - 1))
+        assertEquals("1 KiB", Presentation.size(1024))
+        assertEquals("1023 B", Presentation.size(1023))
+        // What does not round up stays in its unit.
+        assertEquals("${decimal(1023.99)} KiB", Presentation.size(1023L * 1024 + 1013))
+        assertEquals("${decimal(1023.5)} MiB", Presentation.size((1023L shl 20) + (1L shl 19)))
+    }
+
+    fun `test narrowing hands the tool window the files of the request, or nothing if the tool window made it`() {
+        val handed = mutableListOf<List<VirtualFile>?>()
+        val prompts = object : UserPrompts {
+            override fun openSettings() = Unit
+            override fun narrowInToolWindow(files: List<VirtualFile>?) {
+                handed += files
+            }
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+        val files = listOf(virtualFile(sample.root.resolve("README.md")))
+        val notifier = CfcNotifier(project, prompts)
+        notifier.tooLargeForClipboard(limit = 1, estimated = 9, CfcFormat.PLAIN, files) {}
+        notifier.tooLargeForClipboard(limit = 1, estimated = 9, CfcFormat.PLAIN, files = null) {}
+
+        ApplicationManager.getApplication().invokeAndWait {
+            notifications.forEach { notification ->
+                val narrow = notification.actions.single { it.templateText == "Narrow in LLM Context" }
+                (narrow as NotificationAction).actionPerformed(TestActionEvent.createTestEvent(narrow, SimpleDataContext.getProjectContext(project)), notification)
+            }
+        }
+
+        assertEquals(listOf(files, null), handed)
+    }
+
+    fun `test files that were handed to the tool window are those of a session, and are not remembered as a source`() {
+        val settings = CfcProjectSettings.getInstance(project)
+        try {
+            settings.toolWindow = ToolWindowSettings(ScopeMode.GIVEN_FILES, "", CfcFilters(extensions = listOf("kt")))
+
+            assertEquals(ToolWindowSettings(ScopeMode.PROJECT_VIEW_SELECTION, "", CfcFilters(extensions = listOf("kt"))), settings.toolWindow)
         } finally {
             settings.loadState(CfcProjectSettings.State())
         }

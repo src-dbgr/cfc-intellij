@@ -1,5 +1,6 @@
 package io.github.srcdbgr.cfc.notification
 
+import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import java.nio.file.Path
 
@@ -12,8 +13,14 @@ interface UserPrompts {
     /** Shows the settings page of the plugin. */
     fun openSettings()
 
-    /** Shows the tool window of the plugin with the selection of the Project view as its source, for narrowing a document down with filters. */
-    fun narrowInToolWindow()
+    /**
+     * Shows the tool window of the plugin, for narrowing a document down with filters.
+     *
+     * @param files the files and folders the document was to be made of; the tool window takes them
+     *   as its source. `null` if the request came from the tool window itself: it is then shown as
+     *   it is, with the source and everything that was typed into it.
+     */
+    fun narrowInToolWindow(files: List<VirtualFile>?)
 
     /** Asks for the file to save a document of [format] to; `null` if the user changed their mind. */
     fun chooseSaveFile(format: CfcFormat): Path?

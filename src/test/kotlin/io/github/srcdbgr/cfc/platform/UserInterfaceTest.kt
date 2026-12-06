@@ -3,6 +3,7 @@ package io.github.srcdbgr.cfc.platform
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
@@ -163,12 +164,18 @@ class UserInterfaceTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test the form shows other settings when it is told to, in place of what was typed`() {
-        val form = form(ToolWindowSettings(directory = somewhere, filters = CfcFilters(extensions = listOf("kt"))))
-        UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == "kt" }.text = "typed and not applied"
+    fun `test files that are handed over become the source, and nothing that was set or typed is lost`() {
+        val form = form(ToolWindowSettings(directory = somewhere, filters = CfcFilters(extensions = listOf("kt"), includeTree = false)))
+        UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == "kt" }.text = "kt, typed and not applied"
+        val sources = { UIUtil.findComponentsOfType(form.component, JBRadioButton::class.java).filter { it.isVisible }.map { it.text } }
+        assertEquals("the source is not offered before there are files", 2, sources().size)
 
-        form.show(everythingSet)
+        form.useGivenFiles("README.md and 2 more")
 
-        assertEquals(everythingSet, form.read())
+        assertEquals("README.md and 2 more", sources().last())
+        assertEquals(
+            ToolWindowSettings(ScopeMode.GIVEN_FILES, somewhere, CfcFilters(extensions = listOf("kt", "typed and not applied"), includeTree = false)),
+            form.read(),
+        )
     }
 }

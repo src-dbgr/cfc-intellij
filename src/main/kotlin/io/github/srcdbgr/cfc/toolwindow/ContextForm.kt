@@ -2,6 +2,7 @@ package io.github.srcdbgr.cfc.toolwindow
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.observable.properties.AtomicBooleanProperty
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.ValidationInfo
@@ -77,6 +78,10 @@ class ContextForm(
 
     private fun filter(change: CfcFilters.() -> CfcFilters) = update { copy(filters = filters.change()) }
 
+    /** The source "the files that were handed over", which is there only once files were. */
+    private lateinit var givenFiles: JBRadioButton
+    private val hasGivenFiles = AtomicBooleanProperty(false)
+
     val component: DialogPanel = panel {
         lateinit var directoryMode: Cell<JBRadioButton>
         buttonsGroup(CfcBundle.message("toolwindow.source")) {
@@ -100,6 +105,9 @@ class ContextForm(
             row {
                 radioButton(CfcBundle.message("toolwindow.source.selection"), ScopeMode.PROJECT_VIEW_SELECTION)
             }
+            row {
+                givenFiles = radioButton("", ScopeMode.GIVEN_FILES).component
+            }.visibleIf(hasGivenFiles)
         }.bind(::scopeMode)
 
         group(CfcBundle.message("toolwindow.filters")) {
@@ -149,10 +157,14 @@ class ContextForm(
         row { actions() }
     }.also { it.registerValidators(parentDisposable) }
 
-    /** Shows other settings in the fields: what was typed and not yet applied is replaced. */
-    fun show(shown: ToolWindowSettings) {
-        settings = shown
-        component.reset()
+    /**
+     * Makes files that were handed over the source, under the name [description]. Nothing else
+     * changes: the filters, and whatever was typed and not yet applied, stay as they are.
+     */
+    fun useGivenFiles(description: String) {
+        givenFiles.text = description
+        hasGivenFiles.set(true)
+        givenFiles.isSelected = true
     }
 
     /**

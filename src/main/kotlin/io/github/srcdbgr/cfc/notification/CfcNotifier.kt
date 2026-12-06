@@ -9,6 +9,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
@@ -93,10 +94,13 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
      *
      * @param limit the limit in bytes, if cfc named it
      * @param estimated about how large the document would be, if that could be found out
+     * @param files what the document was to be made of, for narrowing it down; `null` if the tool window asked for it
      */
-    fun tooLargeForClipboard(limit: Long?, estimated: Long?, format: CfcFormat, saveInstead: (Path) -> Unit) {
+    fun tooLargeForClipboard(limit: Long?, estimated: Long?, format: CfcFormat, files: List<VirtualFile>?, saveInstead: (Path) -> Unit) {
         val text = when {
-            limit != null && estimated != null -> CfcBundle.message("notification.too.large.text", Presentation.size(estimated), Presentation.size(limit))
+            // An estimate that reads like the limit ("About 8 MiB; the limit is 8 MiB.") says nothing but the limit.
+            limit != null && estimated != null && Presentation.size(estimated) != Presentation.size(limit) ->
+                CfcBundle.message("notification.too.large.text", Presentation.size(estimated), Presentation.size(limit))
             limit != null -> CfcBundle.message("notification.too.large.text.limit", Presentation.size(limit))
             else -> CfcBundle.message("notification.too.large.text.unknown")
         }
@@ -107,7 +111,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
             },
         )
         notification.addAction(
-            NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.narrow")) { prompts.narrowInToolWindow() },
+            NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.narrow")) { prompts.narrowInToolWindow(files) },
         )
         notification.addAction(settingsAction())
         notification.notify(project)
