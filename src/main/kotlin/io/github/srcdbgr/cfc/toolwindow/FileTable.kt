@@ -46,8 +46,10 @@ class FileTable {
     private object PathColumn : ColumnInfo<FileEntry, String>(CfcBundle.message("toolwindow.table.file")) {
         private val renderer = TooltipRenderer({ it.path ?: it.displayPath })
 
-        override fun valueOf(item: FileEntry): String = item.relativePath ?: item.displayPath
-        override fun getComparator(): Comparator<FileEntry> = compareBy { valueOf(it) }
+        override fun valueOf(item: FileEntry): String = Presentation.pathFromRoot(item)
+
+        // Sorted by the path as cfc orders it (its names, whatever separates them), not by how it is shown.
+        override fun getComparator(): Comparator<FileEntry> = compareBy { it.relativePath ?: it.displayPath }
         override fun getRenderer(item: FileEntry): TableCellRenderer = renderer
     }
 

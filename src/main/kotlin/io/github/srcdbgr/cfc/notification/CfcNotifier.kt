@@ -131,7 +131,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         result.tokens?.let { append(SEPARATOR).append(CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding)) }
 
         if (result.skippedCount > 0) {
-            val named = result.skippedFiles.map { file -> file.displayPath.substringAfterLast('/') + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }
+            val named = result.skippedFiles.map { file -> Presentation.fileName(file.displayPath) + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }
             append("<br>").append(CfcBundle.message("notification.summary.skipped", result.skippedCount, listed(named, result.skippedCount)))
         }
         result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(Presentation.warning(it))) }
