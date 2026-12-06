@@ -1,5 +1,6 @@
 package io.github.srcdbgr.cfc.context
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -65,9 +66,13 @@ fun interface RepositoryLocator {
  * @param contentRoots the content roots of the project: where it keeps files outside of [directory]
  */
 data class ProjectPlaces(val directory: Path?, val contentRoots: List<Path> = emptyList()) {
-    /** The place of the project that holds [path]: its directory, else the outermost content root; `null` if [path] is outside the project. */
+    /**
+     * The place of the project that holds [path]: the outermost of its directory and its content
+     * roots that does (a content root may lie above the directory of the project, and one place is
+     * then one root for all that is in it); `null` if [path] is outside the project.
+     */
     fun holding(path: Path): Path? =
-        (listOfNotNull(directory) + contentRoots.sortedBy { it.nameCount }).map { it.toAbsolutePath().normalize() }.firstOrNull { path.startsWith(it) }
+        (listOfNotNull(directory) + contentRoots).map { it.toAbsolutePath().normalize() }.sortedBy { it.nameCount }.firstOrNull { path.startsWith(it) }
 }
 
 /**
@@ -158,10 +163,35 @@ class ContextScopes(
         }
     }
 
-    /** The repository that holds [directory], unless it is, or holds, the home directory of the user. */
+    /**
+     * The repository that holds [directory], unless it is, or holds, the home directory of the user.
+     *
+     * The two are compared as the directories they are, not as they are written: a home directory
+     * may lie behind a link (`/home/me` to a network volume, `/var` to `/private/var`), and the
+     * project may have been opened by the other name.
+     */
     private fun repositoryBelowHome(directory: Path): Path? {
-        val limit = home?.toAbsolutePath()?.normalize()
-        return repositories.repositoryRoot(directory)?.takeUnless { limit != null && limit.startsWith(it) }
+        val repository = repositories.repositoryRoot(directory) ?: return null
+        val limit = home ?: return repository
+        return repository.takeUnless { real(limit).startsWith(real(repository)) }
+    }
+
+    /**
+     * The directory a path leads to, links resolved. Where the path does not exist to its end,
+     * the part that exists is resolved and the rest is taken as written, so that two paths of
+     * which one exists further than the other are still compared by the same names.
+     */
+    private fun real(path: Path): Path {
+        val written = path.toAbsolutePath().normalize()
+        var existing: Path? = written
+        while (existing != null) {
+            try {
+                return existing.toRealPath().resolve(existing.relativize(written)).normalize()
+            } catch (_: IOException) {
+                existing = existing.parent
+            }
+        }
+        return written
     }
 
     /** Drops what lies below a selected directory: the directory already stands for it. */

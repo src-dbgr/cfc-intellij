@@ -126,6 +126,35 @@ class ContextScopesTest {
     }
 
     @Test
+    fun `a home directory behind a link is the same home directory, by whichever name the project was opened`() {
+        // /…/users/me is the directory, /…/home/me a link to it; the dotfiles repository is the home directory.
+        val base = temporary.root.toPath().toRealPath()
+        val realHome = Files.createDirectories(base.resolve("users/me"))
+        Files.createDirectories(base.resolve("home"))
+        val linkedHome = try {
+            Files.createSymbolicLink(base.resolve("home/me"), realHome)
+        } catch (e: java.io.IOException) {
+            org.junit.Assume.assumeNoException("needs symbolic links", e)
+            throw e
+        }
+        Files.createDirectory(realHome.resolve(".git"))
+        Files.createDirectories(realHome.resolve("dev/notes"))
+        val item = { home: Path -> file(home.resolve("dev/notes/todo.md")) }
+
+        // Home is known by the one name and the project by the other, both ways round: the repository on disk is found
+        // under the name the project has, and is still the home directory.
+        listOf(linkedHome to realHome, realHome to linkedHome).forEach { (knownHome, opened) ->
+            val scopes = ContextScopes(home = knownHome)
+            val notes = opened.resolve("dev/notes")
+            assertEquals(
+                "home as $knownHome, project as $notes",
+                selection(notes, files = listOf("todo.md")),
+                scopes.ofSelection(listOf(item(opened)), ProjectPlaces(notes), ignoreFilesAbove = false),
+            )
+        }
+    }
+
+    @Test
     fun `a repository below the home directory is a root as ever`() {
         // The limit is the home directory itself, not what lies in it: the first tests of this class are below it.
         assertEquals(selection(repository, files = listOf("backend/App.kt")), downwards(project, file(project.resolve("App.kt"))))
@@ -198,6 +227,19 @@ class ContextScopesTest {
         assertEquals(
             ScopeResolution.SeveralRoots(listOf(plain, shared)),
             scopes.ofSelection(listOf(file(plain.resolve("A.kt")), file(shared.resolve("B.kt"))), places, ignoreFilesAbove = true),
+        )
+    }
+
+    @Test
+    fun `a content root above the project directory is the place of all that is in it`() {
+        // The project directory is repo/ide; the whole of repo is a content root of the project.
+        val ide = plain.resolve("ide")
+        val places = ProjectPlaces(ide, contentRoots = listOf(plain))
+
+        assertEquals(plain, places.holding(ide.resolve("settings.xml")))
+        assertEquals(
+            selection(plain, files = listOf("README.md", "ide/settings.xml")),
+            scopes.ofSelection(listOf(file(ide.resolve("settings.xml")), file(plain.resolve("README.md"))), places, ignoreFilesAbove = true),
         )
     }
 
