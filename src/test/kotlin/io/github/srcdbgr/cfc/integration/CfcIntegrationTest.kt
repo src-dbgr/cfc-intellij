@@ -30,6 +30,9 @@ import io.github.srcdbgr.cfc.context.ContextRequest
 import io.github.srcdbgr.cfc.context.ContextScope
 import io.github.srcdbgr.cfc.context.ContextScopes
 import io.github.srcdbgr.cfc.context.NothingToEmbedException
+import io.github.srcdbgr.cfc.context.ProjectPlaces
+import io.github.srcdbgr.cfc.context.ScopeResolution
+import io.github.srcdbgr.cfc.context.SelectedItem
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import kotlinx.coroutines.CancellationException
@@ -350,9 +353,11 @@ class CfcIntegrationTest {
         val (repository, backend) = repositoryWithBackend()
         val generator = ContextGenerator(client)
 
-        // "This directory", as the tool window says it, and the same folder as a selection of the Project view.
-        val asDirectory = ContextScopes().ofDirectory(backend)
-        assertEquals(ContextScope.Selection(repository, emptyList(), listOf("backend")), asDirectory)
+        // "This directory", as the tool window says it, for the cfc under test: a part of the repository for one
+        // that reads no ignore file above its root, the root itself for one that does.
+        val readsAbove = binary.capabilities.ignoreFilesAbove
+        val asDirectory = ContextScopes().ofDirectory(backend, readsAbove)
+        assertEquals(if (readsAbove) ContextScope.Directory(backend) else ContextScope.Selection(repository, emptyList(), listOf("backend")), asDirectory)
 
         val result = generator.render(request(asDirectory), maxOutputBytes = null)
 
@@ -491,6 +496,35 @@ class CfcIntegrationTest {
     }
 
     @Test
+    fun `a project in a home directory that is a repository is run from the project, and an ignore file there that hides everything is named`() = runBlocking<Unit> {
+        assumeTrue("needs a cfc with ignore_files_above", binary.capabilities.ignoreFilesAbove)
+        // home/ is a repository (dotfiles) whose .gitignore ignores everything; the project has no .git of its own.
+        val home = Files.createDirectory(outside.resolve("home"))
+        Files.createDirectory(home.resolve(".git"))
+        val ignoreFile = Files.writeString(home.resolve(".gitignore"), "*\n")
+        Files.writeString(home.resolve("private.txt"), "not for a document\n")
+        val notes = SampleProject(Files.createDirectories(home.resolve("dev/notes"))).root
+        val scopes = ContextScopes(home = home)
+        val generator = ContextGenerator(client)
+
+        val resolution = scopes.ofSelection(listOf(SelectedItem(notes.resolve("src"), isDirectory = true)), ProjectPlaces(notes), ignoreFilesAbove = true)
+
+        val scope = (resolution as ScopeResolution.Resolved).scope
+        assertEquals("the root is the project, not the home directory", notes, scope.root)
+        invocations.clear()
+        val failure = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(request(scope), maxOutputBytes = null) } }
+        assertEquals(listOf(ignoreFile.toString()), failure.ignoreFilesAbove)
+        assertTrue("cfc was run on the home directory: $invocations", invocations.all { it.last() == notes.toString() })
+
+        // Without that rule in the ignore file, the document is headed by the project, not by the home directory.
+        Files.writeString(ignoreFile, "private.txt\n")
+        val document = generator.render(request(scope, CfcFilters(includeHeader = false)), maxOutputBytes = null).document!!
+        assertTrue(document, document.contains("notes/src/main.rs"))
+        assertFalse(document, document.contains("home/dev/notes"))
+        assertFalse(document, document.contains("private.txt"))
+    }
+
+    @Test
     fun `a root whose every entry is hidden by an ignore file above it yields no document, and the ignore file is named`() = runBlocking<Unit> {
         assumeTrue("needs a cfc that reads the ignore files above its root", binary.capabilities.directoriesInFiles)
         // The plugin roots a run at the repository, so it does not make such a run itself; a cfc may still say so.
@@ -528,7 +562,7 @@ class CfcIntegrationTest {
     fun `what the cfc under test can do is what the client knows about`() {
         // A cfc that announces an ability the plugin has a use for runs through the other branch of the
         // tests above; this only keeps the names in view when the bundled version is raised.
-        val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION
+        val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION + CfcCapabilities.IGNORE_FILES_ABOVE
         println("cfc ${binary.version.version} features: ${binary.version.features}; unknown to the plugin: ${binary.version.features - known}")
     }
 
