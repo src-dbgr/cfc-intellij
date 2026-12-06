@@ -8,6 +8,9 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ### Added
 
+- Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified against
+  the checksums of its release. With it a selection of folders is one run, its tree shows only the
+  selection, `.git` is never embedded, and a run never reaches above the project.
 - **Copy as LLM Context** and **Save LLM Context As…** in the context menu of the Project view,
   for any selection of files and folders of one repository (or, outside of any, one project).
 - The **LLM Context** tool window: filters, a preview of the files a run would embed, a token
