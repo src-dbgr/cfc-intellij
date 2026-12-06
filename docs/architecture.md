@@ -167,6 +167,24 @@ The pattern `.git` that is always ignored by default belongs to the fallback as 
   inside that call) took about 60 ms on the development machine. It was not measured against a
   real system clipboard.
 
+### What the user is told, and how much
+
+- **A notification is small.** It shows a title of some thirty characters and a body of two lines;
+  what is longer is cut off. `CfcNotifier` therefore says the essence first and names at most two
+  things and a count (`a, b, +3 more`); a file name goes into the body, not the title; what needs
+  more room is an action of the notification, or in the README. A test holds the texts of the
+  bundle to these lengths.
+- **A tool window is narrow.** What can be done is a toolbar that never scrolls away. The form
+  shows what is used every time (the source, the extensions, the ignore files); the other filters
+  and the layout of the document are sections that are folded until they are opened, and the
+  project remembers which are open. The layout stays in the tool window and did not move to the
+  settings: it is already a choice per project that starts from the defaults of the settings, and
+  a second place for it would be a second truth. The form takes the height it needs, up to a share
+  of the window, and the table of files takes the rest. A cell of the table says little (a path
+  from the root, a status of a word or two) and its tooltip says the rest.
+- **One wording.** A status, a reason, a size and a path are worded in `Presentation`, in a long
+  form and, where a list or a column needs it, a short one.
+
 ### Threading: coroutines
 
 The platform's current guidance for 2024.1 and later is coroutines; `Task.Backgroundable` and
