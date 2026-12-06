@@ -3,6 +3,7 @@ package io.github.srcdbgr.cfc.platform
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
@@ -22,7 +23,11 @@ import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
 import io.github.srcdbgr.cfc.services.LlmContextService
+import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
+import io.github.srcdbgr.cfc.settings.ScopeMode
+import io.github.srcdbgr.cfc.settings.ToolWindowSettings
+import io.github.srcdbgr.cfc.settings.ToolWindowSettingsListener
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import kotlinx.coroutines.runBlocking
@@ -211,9 +216,11 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(BEFORE, clipboard())
         val notification = notifications.single()
         assertEquals(NotificationType.WARNING, notification.type)
-        assertEquals("The document is too large", notification.title)
-        assertTrue(notification.content, notification.content.contains("64 B"))
-        assertEquals(listOf("Save to File Instead…", "Configure…"), notification.actions.map { it.templateText })
+        assertEquals("Too large for the clipboard", notification.title)
+        // The size of the document (an estimate) and the limit, in the units of the settings, and nothing else:
+        // it has to fit a notification without being cut off.
+        assertTrue(notification.content, Regex("About \\d+ B; the limit is 64 B\\.").matches(notification.content))
+        assertEquals(listOf("Save to File Instead…", "Narrow in LLM Context", "Configure…"), notification.actions.map { it.templateText })
     }
 
     fun `test without a clipboard limit a document is copied`() {
@@ -334,6 +341,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
     fun `test an ignore file above the root that hides everything is named, with what to do about it`() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
+            override fun narrowInToolWindow() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
 
@@ -356,5 +364,55 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(Presentation.warning(warning("output_in_project", "/p/out.txt")).contains("/p/out.txt"))
         assertEquals("as cfc said it", Presentation.warning(warning("something_new", "/p")))
         assertEquals("as cfc said it", Presentation.warning(warning("ignored_from_above", null)))
+    }
+
+    fun `test a size is said in the units the settings are typed in, everywhere`() {
+        fun decimal(value: Double) = java.text.DecimalFormat("#,##0.##").format(value)
+
+        assertEquals("0 B", Presentation.size(0))
+        assertEquals("1023 B", Presentation.size(1023))
+        assertEquals("1 KiB", Presentation.size(1024))
+        assertEquals("${decimal(1.5)} KiB", Presentation.size(1536))
+        // The default limit of the clipboard: 8M in the settings, 8 MiB wherever it is shown (not 8.39 MB).
+        assertEquals("8 MiB", Presentation.size(CfcSettings.DEFAULT_MAX_CLIPBOARD_BYTES))
+        assertEquals("32 MiB", Presentation.size(CfcService.MAX_DOCUMENT_BYTES))
+        assertEquals("${decimal(12.38)} MiB", Presentation.size(12_981_322))
+        assertEquals("3 GiB", Presentation.size(3L shl 30))
+    }
+
+    fun `test the notification of a document that is too large is short, with or without its size`() {
+        val prompts = object : UserPrompts {
+            override fun openSettings() = Unit
+            override fun narrowInToolWindow() = Unit
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+        val notifier = CfcNotifier(project, prompts)
+
+        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = 20L shl 20, CfcFormat.PLAIN) {}
+        notifier.tooLargeForClipboard(limit = 8L shl 20, estimated = null, CfcFormat.PLAIN) {}
+        notifier.tooLargeForClipboard(limit = null, estimated = null, CfcFormat.PLAIN) {}
+
+        assertEquals(
+            listOf("About 20 MiB; the limit is 8 MiB.", "More than the limit of 8 MiB.", "More than the clipboard limit."),
+            notifications.map { it.content },
+        )
+        assertTrue(notifications.all { it.title == "Too large for the clipboard" && it.content.length < 40 })
+    }
+
+    fun `test narrowing sets the tool window to the selection of the Project view and tells an open one`() {
+        val heard = CopyOnWriteArrayList<ToolWindowSettings>()
+        project.messageBus.connect(testRootDisposable).subscribe(ToolWindowSettingsListener.TOPIC, ToolWindowSettingsListener { heard += it })
+        val settings = CfcProjectSettings.getInstance(project)
+        settings.toolWindow = ToolWindowSettings(ScopeMode.DIRECTORY, "", CfcFilters(extensions = listOf("kt")))
+        try {
+            ApplicationManager.getApplication().invokeAndWait { project.getService(UserPrompts::class.java).narrowInToolWindow() }
+
+            // The source changes; the filters the user had stay.
+            val expected = ToolWindowSettings(ScopeMode.PROJECT_VIEW_SELECTION, "", CfcFilters(extensions = listOf("kt")))
+            assertEquals(expected, settings.toolWindow)
+            assertEquals(listOf(expected), heard.toList())
+        } finally {
+            settings.loadState(CfcProjectSettings.State())
+        }
     }
 }

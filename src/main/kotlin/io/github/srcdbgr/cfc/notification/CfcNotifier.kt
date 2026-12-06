@@ -86,15 +86,28 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         warn(CfcBundle.message("notification.busy.title"), CfcBundle.message("notification.busy.text"))
     }
 
-    /** The document is larger than the clipboard may take: offer to write it to a file, which has no limit. */
-    fun tooLargeForClipboard(limit: Long?, format: CfcFormat, saveInstead: (Path) -> Unit) {
-        val text = limit?.let { CfcBundle.message("notification.too.large.text", Presentation.size(it)) }
-            ?: CfcBundle.message("notification.too.large.text.unknown")
-        val notification = create(CfcBundle.message("failure.title.too.large"), text, NotificationType.WARNING)
+    /**
+     * The document is larger than the clipboard may take. The text is the two numbers and nothing
+     * else, so that it fits a notification; what can be done about it is in the actions: write it
+     * to a file (which has no limit), narrow it down, or raise the limit.
+     *
+     * @param limit the limit in bytes, if cfc named it
+     * @param estimated about how large the document would be, if that could be found out
+     */
+    fun tooLargeForClipboard(limit: Long?, estimated: Long?, format: CfcFormat, saveInstead: (Path) -> Unit) {
+        val text = when {
+            limit != null && estimated != null -> CfcBundle.message("notification.too.large.text", Presentation.size(estimated), Presentation.size(limit))
+            limit != null -> CfcBundle.message("notification.too.large.text.limit", Presentation.size(limit))
+            else -> CfcBundle.message("notification.too.large.text.unknown")
+        }
+        val notification = create(CfcBundle.message("notification.too.large.title"), text, NotificationType.WARNING)
         notification.addAction(
             NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.save.instead")) {
                 prompts.chooseSaveFile(format)?.let(saveInstead)
             },
+        )
+        notification.addAction(
+            NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.narrow")) { prompts.narrowInToolWindow() },
         )
         notification.addAction(settingsAction())
         notification.notify(project)

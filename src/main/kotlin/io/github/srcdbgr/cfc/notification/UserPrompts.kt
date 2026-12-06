@@ -12,6 +12,9 @@ interface UserPrompts {
     /** Shows the settings page of the plugin. */
     fun openSettings()
 
+    /** Shows the tool window of the plugin with the selection of the Project view as its source, for narrowing a document down with filters. */
+    fun narrowInToolWindow()
+
     /** Asks for the file to save a document of [format] to; `null` if the user changed their mind. */
     fun chooseSaveFile(format: CfcFormat): Path?
 }

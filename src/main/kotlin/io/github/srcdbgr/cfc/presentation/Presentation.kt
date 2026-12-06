@@ -1,7 +1,6 @@
 package io.github.srcdbgr.cfc.presentation
 
 import com.intellij.openapi.util.NlsSafe
-import com.intellij.openapi.util.text.StringUtil
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
@@ -17,6 +16,7 @@ import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import org.jetbrains.annotations.Nls
+import java.text.DecimalFormat
 import java.text.NumberFormat
 
 /**
@@ -25,8 +25,21 @@ import java.text.NumberFormat
  * settings page all word them here, so they say the same.
  */
 object Presentation {
+    /**
+     * A size in the units the plugin uses everywhere: powers of 1024 (`8 MiB`, `1.5 KiB`, `512 B`),
+     * as cfc counts and as the settings are typed (`8M` is 8 MiB). One unit system, so that a limit
+     * reads the same in the settings, in a notification and in the tool window.
+     */
     @NlsSafe
-    fun size(bytes: Long): String = StringUtil.formatFileSize(bytes)
+    fun size(bytes: Long): String {
+        val unit = SIZE_UNITS.lastOrNull { bytes >= it.first } ?: return "$bytes B"
+        val value = bytes.toDouble() / unit.first
+        // Two digits after the point at most, and none that say nothing: 8 MiB, 1.5 KiB, 12.38 MiB.
+        return SIZE_FORMAT.format(value) + " " + unit.second
+    }
+
+    private val SIZE_UNITS = listOf(1L shl 10 to "KiB", 1L shl 20 to "MiB", 1L shl 30 to "GiB")
+    private val SIZE_FORMAT get() = DecimalFormat("#,##0.##")
 
     @NlsSafe
     fun count(number: Long): String = NumberFormat.getIntegerInstance().format(number)

@@ -48,15 +48,25 @@ class LlmContextService(private val project: Project, private val coroutineScope
     /** Generates the document and puts it on the clipboard, unless it is larger than the settings (or the memory) allow. */
     fun copyToClipboard(spec: ContextSpec): Job = launchExclusively {
         val limit = CfcSettings.getInstance().maxClipboardBytes
-        val result = run(CfcBundle.message("progress.copy"), spec, onTooLarge = { offerSaveInstead(spec, it) }) { request, listener ->
+        val result = run(CfcBundle.message("progress.copy"), spec, onTooLarge = { request, limit -> offerAlternatives(spec, request, limit) }) { request, listener ->
             CfcService.getInstance().generator.render(request, limit, listener)
         } ?: return@launchExclusively
         ClipboardWriter.write(result.document.orEmpty())
         notifier.copied(result)
     }
 
-    private fun offerSaveInstead(spec: ContextSpec, limit: Long?) {
-        notifier.tooLargeForClipboard(limit, spec.filters.format) { file -> saveToFile(spec, file) }
+    /**
+     * The document does not fit the clipboard: say how large it is and what can be done. cfc gives up
+     * at the limit without knowing the size, so the size is the estimate of a plan (a scan; no file
+     * is read for it). If that cannot be had, the notification does without.
+     */
+    private suspend fun offerAlternatives(spec: ContextSpec, request: ContextRequest, limit: Long?) {
+        val estimated = try {
+            CfcService.getInstance().generator.estimate(request).takeIf { limit == null || it > limit }
+        } catch (_: CfcException) {
+            null
+        }
+        notifier.tooLargeForClipboard(limit, estimated, spec.filters.format) { file -> saveToFile(spec, file) }
     }
 
     /** Generates the document into [file]. A file has no size limit. */
@@ -108,7 +118,7 @@ class LlmContextService(private val project: Project, private val coroutineScope
     private suspend fun <T : Any> run(
         @Nls title: String,
         spec: ContextSpec,
-        onTooLarge: ((limit: Long?) -> Unit)? = null,
+        onTooLarge: (suspend (request: ContextRequest, limit: Long?) -> Unit)? = null,
         operation: suspend (ContextRequest, ProgressListener) -> T,
     ): T? {
         try {
@@ -116,15 +126,18 @@ class LlmContextService(private val project: Project, private val coroutineScope
             // resolving, which asks the executable what it is the first time (a custom one may be slow to say).
             return progress.run(title) { listener ->
                 when (val resolution = resolver.resolve(spec)) {
-                    is RequestResolution.Resolved -> operation(resolution.request, listener)
+                    is RequestResolution.Resolved -> try {
+                        operation(resolution.request, listener)
+                    } catch (e: CfcFailedException) {
+                        if (e.error.kind != CfcErrorKind.OUTPUT_TOO_LARGE || onTooLarge == null) throw e
+                        null.also { onTooLarge(resolution.request, e.error.limit) }
+                    }
                     RequestResolution.NothingSelected -> null.also { notifier.nothingSelected() }
                     is RequestResolution.SeveralRoots -> null.also { notifier.severalRoots(resolution.roots) }
                 }
             }
         } catch (e: NothingToEmbedException) {
             notifier.nothingToEmbed(e.emptyDirectories, e.ignoreFilesAbove)
-        } catch (e: CfcFailedException) {
-            if (e.error.kind == CfcErrorKind.OUTPUT_TOO_LARGE && onTooLarge != null) onTooLarge(e.error.limit) else notifier.failed(e)
         } catch (e: CfcException) {
             notifier.failed(e)
         }

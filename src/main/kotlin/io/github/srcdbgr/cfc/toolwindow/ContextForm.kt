@@ -149,6 +149,12 @@ class ContextForm(
         row { actions() }
     }.also { it.registerValidators(parentDisposable) }
 
+    /** Shows other settings in the fields: what was typed and not yet applied is replaced. */
+    fun show(shown: ToolWindowSettings) {
+        settings = shown
+        component.reset()
+    }
+
     /**
      * What the fields say now. `null` if a field is invalid: its error is shown at the field, and
      * the first such field gets the focus.
