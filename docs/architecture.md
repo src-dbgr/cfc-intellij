@@ -67,30 +67,45 @@ Two places invert a dependency instead of pointing upwards:
 
 ### The root of a run
 
-`ContextScopes` roots a run at the **root of the repository** the selection lies in: the nearest
-directory upwards that holds a `.git` entry (a directory in a clone, a file in a work tree or a
-submodule). That is the repository as git sees it, independent of which version control plugins
-the IDE has, and it is where `cfc` itself finds the repository. A project opened at `repo/backend`
-is thus run from `repo`, restricted to `backend`. There are two reasons, and one of them does not
-depend on the version of `cfc`:
+The root decides what `cfc` scans, what the paths of a document begin with, and, for a `cfc` that
+reads ignore files from its root downwards only, which ignore files apply. `ContextScopes` chooses
+it per selected item, from three things: the place of the project that holds the item (its
+directory, else a content root), the repository that holds it (the nearest directory upwards with
+a `.git` entry: a directory in a clone, a file in a work tree or a submodule; found on disk, off
+the UI thread, independent of the IDE's version control plugins), and what the `cfc` in use says
+about ignore files (`CfcCapabilities.ignoreFilesAbove`).
 
-- **One document per selection.** The paths in a document begin with the name of the root, and a
-  selection may reach beyond the folder that is open. Rooted at the repository, the same files
-  give the same document, whichever folder of the repository the IDE has open.
-- **The ignore files, with every `cfc`.** `cfc` 0.6.0 reads ignore files from its root downwards
-  only, so from `repo/backend` it would embed what `repo/.gitignore` names. Later versions read
-  the ignore files of the directories above the root as well, up to the repository; for them the
-  rule changes nothing about what is ignored. The plugin bundles 0.6.0 and accepts any `cfc` with
-  the required features, so it cannot rely on the newer behaviour.
- Outside of any
-repository the root is the project directory, then the selected directory, then the directory of
-the selected files. The disk is read for this off the UI thread.
+| The item is …                                   | `cfc` applies the ignore files above its root (`ignore_files_above`) | `cfc` reads them from its root downwards only (0.6.0) |
+| ----------------------------------------------- | ------------------------------------------- | ------------------------------------------ |
+| in the project, the repository is at or below the project place | the repository                 | the repository                             |
+| in the project, the repository is above it      | **the project place**                       | **the repository**                         |
+| in the project, in no repository                | the project place                           | the project place                          |
+| outside of the project                          | its repository, else the item's own directory | the same                                  |
+
+- **Why the project, with a `cfc` that reads upwards.** Nothing outside the project is scanned,
+  the paths begin with the name of the project, and the ignore files of the repository apply all
+  the same, because `cfc` reads them itself. A run from the repository would buy nothing and cost
+  a larger scan and longer paths.
+- **Why the repository, with a `cfc` that does not.** From `repo/backend` such a `cfc` embeds what
+  `repo/.gitignore` names. The only way to have the rules of the repository applied is to run
+  from its root and restrict the run to what was selected.
+- **The upper bound.** A repository that is, or holds, the user's home directory is never taken,
+  with either kind of `cfc` and also for items outside of the project (`ContextScopes` is given the
+  home directory; the tests give it another one). Dotfiles kept in git make the home directory a
+  repository; a run from there would walk the whole of it, on macOS with prompts for access to
+  Documents and Desktop, for a project somewhere inside. The root is then the project place. The
+  trade-off: with 0.6.0 the ignore files above the project do not apply in that setup. It is the
+  smaller harm, it is documented in the README, and a `cfc` with `ignore_files_above` does not have
+  the gap: for it the project is the root anyway, and if an ignore file up there hides everything,
+  it says which (`ignored_from_above`), and the notification names the file.
 
 A selection whose parts have different roots is refused (`ScopeResolution.SeveralRoots`): the
-plugin never makes a common ancestor (the home directory) the root. Running once per root and
-joining the documents was not done: one document has one tree, one header and one token count.
+plugin never makes a common ancestor the root. Running once per root and joining the documents
+was not done: one document has one tree, one header and one token count.
 
-The directory mode of the tool window goes through the same rule (`ContextScopes.ofDirectory`).
+The directory mode of the tool window (`ContextScopes.ofDirectory`): a `cfc` that applies the
+ignore files above its root is given the named directory as its root (what was named, with its
+tree); for the other kind the directory is a part of its repository, within the same upper bound.
 
 ### Selections, and what a `cfc` can do
 
@@ -98,7 +113,7 @@ The selection is never arguments: it is written NUL-terminated to standard input
 (`--files-from=- --null`), so a selection of any size and with any file name fits. Options with a
 value are written `--name=value`, and the root follows `--`.
 
-Two abilities that came after `cfc` 0.6.0 decide how a selection is run. `ContextGenerator` uses
+The root aside, two abilities that came after `cfc` 0.6.0 decide how a selection is run. `ContextGenerator` uses
 each when the verified binary names it in its `features`:
 
 | Ability (`features`)     | With it                                               | Without it (the fallback, as with 0.6.0)           |

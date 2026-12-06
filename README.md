@@ -57,27 +57,43 @@ embedded. A project whose tool window was never used starts from them as well.
 
 ## Where a document is taken from
 
-`cfc` scans one directory, its root. The plugin chooses the root so that a document is the same
-whatever folder of a repository happens to be open, and so that the ignore files of the repository
-apply with every `cfc`: the bundled 0.6.0 reads ignore files from its root downwards only, later
-versions also read those of the directories above it, up to the root of the repository.
+`cfc` scans one directory, its root. The root decides what is scanned, what the paths in the
+document begin with, and, depending on the `cfc`, which ignore files apply. The plugin chooses it
+so that the ignore files of your repository always apply and nothing outside your project is
+scanned without need. What that takes depends on the `cfc` in use:
 
-- **The root is the root of the repository** (the nearest directory upwards with a `.git`) that
-  the selection lies in. That holds also when the project you have open is a folder *below* the
-  root of its repository (`repo/backend`), and also when you select a single folder: what
-  `repo/.gitignore` names (`.env`, `target/`, keys) is not embedded. The paths in the document
-  begin with the name of the repository.
-- **Outside of any repository** the root is the directory of the project; for a selection outside
-  of that, the selected folder itself, or the folder of the selected files.
-- **A selection has one root.** A selection across two repositories, or across a repository and a
-  folder outside of it, is refused with a message that names the roots: a root that held all of it
-  would be a directory nobody chose (the home directory, the root of the disk).
-- **Directory mode of the tool window** follows the same rule. The directory may be absolute or
-  relative to the directory of the project; empty means the directory of the project. If the
-  directory lies in a repository, the run is rooted at the repository and restricted to the
-  directory.
+- **A `cfc` that applies the ignore files above its root** (it says so: `ignore_files_above`;
+  versions after 0.6.0). **The root is the project**: the directory of the project that holds the
+  selection (or, for files outside of it, the content root that does). Nothing outside the project
+  is scanned, the paths begin with the name of the project, and what `repo/.gitignore` names is
+  left out also when the project is `repo/backend`, because `cfc` reads the ignore files up to the
+  root of the repository itself. A repository *inside* the project (a nested clone) is a root of
+  its own.
+- **A `cfc` that reads ignore files from its root downwards only** (the bundled 0.6.0). **The root
+  is the root of the repository** (the nearest directory upwards with a `.git`), also when the
+  project is a folder below it, and also when you select a single folder: only so do the ignore
+  files of the repository apply (`.env`, `target/`, keys are not embedded). The paths in the
+  document then begin with the name of the repository.
+  - **Not the home directory.** A repository that is, or holds, your home directory (dotfiles kept
+    in git) is never the root: a run from there would scan your home directory for a project
+    somewhere inside it. The root is then the project, and **with this `cfc` the ignore files above
+    the project do not apply** in that setup. A newer `cfc` has no such gap.
+- **Outside of the project** (a file of a library, say) the root is the repository that holds the
+  selection (never the home directory), else the selected folder itself, or the folder of the
+  selected files.
+- **A selection has one root.** A selection across two repositories, two content roots, or a
+  project and a folder outside of it, is refused with a message that names the roots: a root that
+  held all of it would be a directory nobody chose.
+- **Directory mode of the tool window.** The directory may be absolute or relative to the directory
+  of the project; empty means the directory of the project. With a `cfc` that applies the ignore
+  files above its root, the directory is the root: the document has its tree and its name. With the
+  other kind, a directory in a repository is run from the repository and restricted to the
+  directory (within the limit of the home directory, as above).
+- **An ignore file above the project that hides everything** (a `.gitignore` with `*` in a home
+  directory that is a repository) leaves nothing to embed. A `cfc` that reads those files says
+  which file it is, and the notification names it.
 
-What follows from a root that is larger than what you selected:
+What follows where the root is larger than what you selected:
 
 - **The directory tree.** A document of a whole repository or directory has the tree of it, if the
   tree is switched on. For a part of the root that would be the wrong tree: one small file would
