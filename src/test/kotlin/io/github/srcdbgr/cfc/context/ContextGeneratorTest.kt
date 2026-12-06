@@ -36,13 +36,19 @@ class ContextGeneratorTest {
         FakeProcessRunner.Answer(0, if (invocation.arguments.first() == "plan") planOutput else concatOutput)
     }
 
-    private fun generator(vararg features: String): ContextGenerator {
-        val version = VersionInfo(1, "0.0.0", emptySet(), emptySet(), emptySet(), CfcCapabilities.REQUIRED + features)
-        return ContextGenerator(CfcClient({ VerifiedBinary(Path.of("/opt/cfc"), bundled = false, version) }, CfcExecutor(runner)))
+    /** What the cfc of the requests of a test can do; as 0.6.0, none of the later abilities, unless a test says otherwise. */
+    private var capabilities = CfcCapabilities(CfcCapabilities.REQUIRED)
+
+    private val generator: ContextGenerator = run {
+        val version = VersionInfo(1, "0.0.0", emptySet(), emptySet(), emptySet(), CfcCapabilities.REQUIRED)
+        ContextGenerator(CfcClient({ VerifiedBinary(Path.of("/opt/cfc"), bundled = false, version) }, CfcExecutor(runner)))
     }
 
-    /** A cfc as 0.6.0 is: none of the later abilities. */
-    private val generator = generator()
+    /** The generator, for requests to a cfc that has these abilities as well. */
+    private fun generator(vararg features: String): ContextGenerator {
+        capabilities = CfcCapabilities(CfcCapabilities.REQUIRED + features)
+        return generator
+    }
 
     private val invocations: List<CfcInvocation> get() = runner.calls.map { it.invocation }
     private val commands: List<String> get() = invocations.map { it.arguments.first() }
@@ -51,9 +57,9 @@ class ContextGeneratorTest {
         invocation.stdin?.toString(Charsets.UTF_8)?.split('\u0000')?.filter { it.isNotEmpty() }
 
     private fun selection(files: List<String> = emptyList(), directories: List<String> = emptyList(), filters: CfcFilters = CfcFilters()) =
-        ContextRequest(ContextScope.Selection(root, files, directories), filters)
+        ContextRequest(ContextScope.Selection(root, files, directories), filters, capabilities = capabilities)
 
-    private val wholeRoot = ContextRequest(ContextScope.Directory(root), CfcFilters())
+    private val wholeRoot get() = ContextRequest(ContextScope.Directory(root), CfcFilters(), capabilities = capabilities)
 
     // --- a directory as a whole ------------------------------------------------------------------
 
@@ -152,7 +158,8 @@ class ContextGeneratorTest {
 
     @Test
     fun `a selection gets the tree of the selection from a cfc that can restrict it`() = runBlocking<Unit> {
-        generator(CfcCapabilities.TREE_SELECTION).measure(selection(files = listOf("src/main.rs")))
+        val later = generator(CfcCapabilities.TREE_SELECTION)
+        later.measure(selection(files = listOf("src/main.rs")))
 
         val arguments = invocations.single().arguments
         assertTrue("--tree=selection" in arguments)
@@ -161,7 +168,8 @@ class ContextGeneratorTest {
 
     @Test
     fun `no tree stays no tree, whatever cfc can do`() = runBlocking<Unit> {
-        generator(CfcCapabilities.TREE_SELECTION).measure(selection(files = listOf("a"), filters = CfcFilters(includeTree = false)))
+        val later = generator(CfcCapabilities.TREE_SELECTION)
+        later.measure(selection(files = listOf("a"), filters = CfcFilters(includeTree = false)))
 
         val arguments = invocations.single().arguments
         assertTrue("--no-tree" in arguments)
@@ -172,15 +180,26 @@ class ContextGeneratorTest {
 
     @Test
     fun `a cfc that takes directories is handed them as they are, in one run`() = runBlocking<Unit> {
-        generator(CfcCapabilities.DIRECTORIES_IN_FILES).measure(selection(files = listOf("big.txt"), directories = listOf("src", "docs")))
+        val later = generator(CfcCapabilities.DIRECTORIES_IN_FILES)
+        later.measure(selection(files = listOf("big.txt"), directories = listOf("src", "docs")))
 
         assertEquals(listOf("concat"), commands)
         assertEquals(listOf("big.txt", "src", "docs"), named(invocations.single()))
     }
 
     @Test
+    fun `the request says what its cfc can do, and the cfc is not asked again`() = runBlocking<Unit> {
+        // The client of this test is a cfc without the later abilities; the request was made for one that has them.
+        generator(CfcCapabilities.DIRECTORIES_IN_FILES).measure(selection(directories = listOf("src")))
+
+        assertEquals(listOf("concat"), commands)
+        assertEquals(listOf("src"), named(invocations.single()))
+    }
+
+    @Test
     fun `a whole root needs no list, whatever cfc can do`() = runBlocking<Unit> {
-        generator(CfcCapabilities.DIRECTORIES_IN_FILES, CfcCapabilities.TREE_SELECTION).measure(wholeRoot)
+        val later = generator(CfcCapabilities.DIRECTORIES_IN_FILES, CfcCapabilities.TREE_SELECTION)
+        later.measure(wholeRoot)
 
         val invocation = invocations.single()
         assertNull(invocation.stdin)

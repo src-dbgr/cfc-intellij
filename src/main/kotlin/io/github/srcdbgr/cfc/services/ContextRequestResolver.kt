@@ -36,10 +36,17 @@ class ContextRequestResolver(
     private val capabilities: suspend () -> CfcCapabilities,
     private val scopes: ContextScopes = ContextScopes(),
 ) {
-    /** @throws io.github.srcdbgr.cfc.client.model.CfcBinaryException if there is no usable cfc to ask what it does with ignore files */
+    /**
+     * To be called inside the background task of the run: the first call of a session asks the
+     * executable what it is, which takes as long as that executable takes to answer.
+     *
+     * @throws io.github.srcdbgr.cfc.client.model.CfcBinaryException if there is no usable cfc to ask what it does with ignore files
+     */
     suspend fun resolve(spec: ContextSpec): RequestResolution {
-        // Which root is right depends on whether the cfc in use reads the ignore files above its root.
-        val ignoreFilesAbove = capabilities().ignoreFilesAbove
+        // Asked once: which root is right depends on whether the cfc in use reads the ignore files above its root,
+        // and how the request is run on the rest of what it can do.
+        val capabilities = capabilities()
+        val ignoreFilesAbove = capabilities.ignoreFilesAbove
         val resolution = when (val source = spec.source) {
             is ContextSource.Directory ->
                 withContext(Dispatchers.IO) { ScopeResolution.Resolved(scopes.ofDirectory(source.directory, ignoreFilesAbove)) }
@@ -55,7 +62,7 @@ class ContextRequestResolver(
             ScopeResolution.Empty -> RequestResolution.NothingSelected
             is ScopeResolution.SeveralRoots -> RequestResolution.SeveralRoots(resolution.roots)
             is ScopeResolution.Resolved ->
-                RequestResolution.Resolved(ContextRequest(resolution.scope, spec.filters, CfcSettings.getInstance().alwaysIgnore))
+                RequestResolution.Resolved(ContextRequest(resolution.scope, spec.filters, CfcSettings.getInstance().alwaysIgnore, capabilities))
         }
     }
 
