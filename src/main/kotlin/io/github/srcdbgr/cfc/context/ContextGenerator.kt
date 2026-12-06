@@ -70,6 +70,10 @@ class ContextGenerator(private val client: CfcClient) {
     suspend fun preview(request: ContextRequest, onProgress: ProgressListener? = null): PlanResult =
         client.plan(resolve(request, onProgress).options, FileFilter.first(MAX_LISTED_FILES), onProgress)
 
+    /** About how large the document would be, in bytes: the estimate of a plan, for which no file is read. */
+    suspend fun estimate(request: ContextRequest): Long =
+        client.plan(resolve(request, null).options, FileFilter { false }).estimatedBytes
+
     /** The exact size and token count of the document, which is written nowhere. The result lists the first [MAX_LISTED_FILES] files. */
     suspend fun measure(request: ContextRequest, onProgress: ProgressListener? = null): ConcatResult =
         concat(resolve(request, onProgress).options, ConcatDestination.Measure, null, FileFilter.first(MAX_LISTED_FILES), onProgress)

@@ -162,4 +162,13 @@ class UserInterfaceTest : BasePlatformTestCase() {
             page.disposeUIResources()
         }
     }
+
+    fun `test the form shows other settings when it is told to, in place of what was typed`() {
+        val form = form(ToolWindowSettings(directory = somewhere, filters = CfcFilters(extensions = listOf("kt"))))
+        UIUtil.findComponentsOfType(form.component, JBTextField::class.java).single { it.text == "kt" }.text = "typed and not applied"
+
+        form.show(everythingSet)
+
+        assertEquals(everythingSet, form.read())
+    }
 }

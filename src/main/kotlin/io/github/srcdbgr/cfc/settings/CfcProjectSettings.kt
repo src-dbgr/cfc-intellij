@@ -7,6 +7,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.util.messages.Topic
 import com.intellij.util.xmlb.XmlSerializerUtil
 import com.intellij.util.xmlb.annotations.Property
 import io.github.srcdbgr.cfc.client.model.CfcFilters
@@ -22,6 +23,16 @@ data class ToolWindowSettings(
     val directory: String = "",
     val filters: CfcFilters = CfcFilters(),
 )
+
+/** Hears that the settings of the tool window were changed by somebody other than the tool window. On the UI thread. */
+fun interface ToolWindowSettingsListener {
+    fun settingsChanged(settings: ToolWindowSettings)
+
+    companion object {
+        @Topic.ProjectLevel
+        val TOPIC: Topic<ToolWindowSettingsListener> = Topic.create("cfc tool window settings", ToolWindowSettingsListener::class.java)
+    }
+}
 
 /**
  * The last settings of the tool window, per project. They are this user's way of working with the
@@ -99,6 +110,15 @@ class CfcProjectSettings : PersistentStateComponent<CfcProjectSettings.State> {
 
     override fun loadState(state: State) {
         XmlSerializerUtil.copyBean(state, this.state)
+    }
+
+    /**
+     * Sets what the tool window is set to from outside of it, and tells it so ([ToolWindowSettingsListener]):
+     * the form of an open tool window then shows the new settings.
+     */
+    fun showInToolWindow(project: Project, change: (ToolWindowSettings) -> ToolWindowSettings) {
+        toolWindow = change(toolWindow)
+        project.messageBus.syncPublisher(ToolWindowSettingsListener.TOPIC).settingsChanged(toolWindow)
     }
 
     var toolWindow: ToolWindowSettings

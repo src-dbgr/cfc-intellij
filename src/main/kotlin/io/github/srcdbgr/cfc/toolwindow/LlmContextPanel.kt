@@ -18,6 +18,7 @@ import io.github.srcdbgr.cfc.services.LlmContextService
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
+import io.github.srcdbgr.cfc.settings.ToolWindowSettingsListener
 import io.github.srcdbgr.cfc.ui.ProjectViewSelection
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,11 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         buttons += button(CfcBundle.message("toolwindow.button.tokens")) { countTokens() }.component
         buttons += button(CfcBundle.message("toolwindow.button.copy")) { copy() }.component
         buttons += button(CfcBundle.message("toolwindow.button.save")) { save() }.component
+    }
+
+    init {
+        // A notification may send the user here to narrow a document down: the form then shows what it set.
+        project.messageBus.connect(parentDisposable).subscribe(ToolWindowSettingsListener.TOPIC, ToolWindowSettingsListener(form::show))
     }
 
     val component: JComponent = OnePixelSplitter(true, 0.6f).apply {

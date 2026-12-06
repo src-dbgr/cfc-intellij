@@ -93,8 +93,8 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
 
         /**
          * The data of a repository is never context. cfc 0.6.0 lists `.git` like any hidden
-         * directory, so the pattern is needed for as long as a cfc of that kind may be in use (it
-         * is the one that is bundled until a newer release exists, and a user may configure one).
+         * directory, so the pattern is needed for as long as a cfc of that kind may be in use (a
+         * user may set the path of one).
          * Later versions never list `.git`; for them the pattern is redundant and harmless.
          * Without a slash, so that the `.git` file of a work tree or a submodule is covered too.
          */
