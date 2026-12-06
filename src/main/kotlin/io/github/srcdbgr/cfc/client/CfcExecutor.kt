@@ -8,17 +8,19 @@ import io.github.srcdbgr.cfc.client.model.CfcException
 import io.github.srcdbgr.cfc.client.model.CfcExitCodes
 import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
-import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.process.CfcProcessRunner
 import io.github.srcdbgr.cfc.client.process.ProcessObserver
 import io.github.srcdbgr.cfc.client.process.ProcessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
 /**
  * Runs one command of cfc on a given executable and turns what comes back into the typed result
  * or the typed failure: arguments from [CfcArguments], the process from the [CfcProcessRunner],
- * the answer from [CfcJson]. It holds no state and knows no IDE.
+ * the answer from [CfcJson]. It holds no state and knows no IDE, and it never works on the thread
+ * of its caller.
  */
 class CfcExecutor(private val runner: CfcProcessRunner) {
     /**
@@ -30,7 +32,9 @@ class CfcExecutor(private val runner: CfcProcessRunner) {
         executable: Path,
         command: CfcCommand<R>,
         onProgress: ((ProgressEvent) -> Unit)? = null,
-    ): R {
+    ): R = withContext(Dispatchers.Default) {
+        // Building the arguments and above all reading the answer (a plan of a large project is megabytes
+        // of JSON) is work: it is done here, off whatever thread the caller is on.
         val reportsProgress = command is CfcCommand.Concat || command is CfcCommand.Plan
         val invocation = CfcArguments.of(command, progress = reportsProgress && onProgress != null)
         val observer = object : ProcessObserver {
@@ -42,8 +46,7 @@ class CfcExecutor(private val runner: CfcProcessRunner) {
                 (command as? CfcCommand.Concat)?.let { OutputFileCleanup.afterKill(it.destination, pid) }
             }
         }
-        val result = runner.run(executable, invocation, observer)
-        return decode(command, result)
+        decode(command, runner.run(executable, invocation, observer))
     }
 
     private fun <R : Any> decode(command: CfcCommand<R>, result: ProcessResult): R {
