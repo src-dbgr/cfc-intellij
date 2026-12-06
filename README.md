@@ -38,20 +38,28 @@ typed in everywhere: `8M` in a field is 8 MiB in a message.
 
 ### In the tool window "LLM Context"
 
+From top to bottom:
+
+- **A toolbar**, always in view: **Preview**, **Count Tokens**, **Copy**, **Save…**.
+  - **Preview** runs `cfc plan` and lists the files, with the estimated size of the document.
+  - **Count Tokens** runs the generation without writing the document and tells its exact size and
+    token count.
+  - **Copy** and **Save…** as in the context menu, with the filters of the form.
 - **Source:** a directory, or whatever is selected in the Project view at the moment (see
   [Where a document is taken from](#where-a-document-is-taken-from)).
-- **Filters:** extensions, include and ignore patterns (gitignore syntax), name contains, content
-  contains (with or without case), respect `.gitignore`, the largest file. Lists are separated by
+- **Extensions** and **Respect .gitignore**: the two filters that are used most.
+- **More filters** (folded until you open it): include and ignore patterns (gitignore syntax), name
+  contains, content contains (with or without case), the largest file. Lists are separated by
   commas; a comma that belongs to a pattern is written `\,`.
-- **Document:** format (plain text, Markdown, XML), directory tree on or off, header on or off.
-- **Preview** runs `cfc plan` and lists the files: in the document or skipped, with the reason and
-  the size, and the estimated size of the document. (Of a very large project the table lists the
-  first 20,000 files; the counts are those of all.)
-- **Count Tokens** runs the generation without writing the document and tells its exact size and
-  token count.
-- **Copy** and **Save…** as in the context menu, with the filters of the form.
+- **Document** (folded as well): format (plain text, Markdown, XML), directory tree, header. These
+  are the project's own choice; a project that never set them uses the defaults of the settings.
+- **The files**, in a table that takes the rest of the window: the path from the root of the run
+  (the full path is in the tooltip), `embedded` or `skipped: …` with the reason (in full in the
+  tooltip), and the size. Above it, one line of summary. (Of a very large project the table lists
+  the first 20,000 files; the counts are those of all.)
 
-The form is remembered per project (in the workspace file, so it is not shared with the team).
+The form, and which of its sections are open, is remembered per project (in the workspace file,
+so it is not shared with the team).
 
 ### Settings (Settings | Tools | cfc)
 
