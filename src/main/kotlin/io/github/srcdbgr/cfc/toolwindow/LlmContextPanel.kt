@@ -3,6 +3,7 @@ package io.github.srcdbgr.cfc.toolwindow
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -27,6 +28,7 @@ import io.github.srcdbgr.cfc.services.ContextSpec
 import io.github.srcdbgr.cfc.services.LlmContextService
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
+import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.ui.ProjectViewSelection
@@ -68,11 +70,18 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             parentDisposable,
             remembered.toolWindow,
             FormSections(moreFilters = remembered.moreFiltersExpanded, document = remembered.documentExpanded),
+            defaults = CfcSettings.getInstance().defaultFilters(),
             onSectionsChanged = { sections ->
                 remembered.moreFiltersExpanded = sections.moreFilters
                 remembered.documentExpanded = sections.document
             },
         )
+    }
+
+    private fun setBusy(value: Boolean) {
+        busy = value
+        // A toolbar asks its actions when it sees fit; it is told that there is something to ask.
+        actionToolbar.updateActionsAsync()
     }
 
     /** What the toolbar offers, in its order. */
@@ -96,10 +105,11 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         )
     }
 
+    private val actionToolbar: ActionToolbar = ActionManager.getInstance().createActionToolbar(TOOLBAR_PLACE, DefaultActionGroup(actions), true)
+
     val component: JComponent = SimpleToolWindowPanel(true, true).apply {
-        val bar = ActionManager.getInstance().createActionToolbar(TOOLBAR_PLACE, DefaultActionGroup(actions), true)
-        bar.targetComponent = this
-        toolbar = bar.component
+        actionToolbar.targetComponent = this
+        toolbar = actionToolbar.component
         setContent(
             JPanel(BorderLayout()).apply {
                 add(FormPane(form.component.apply { border = JBUI.Borders.empty(4, 10) }), BorderLayout.NORTH)
@@ -186,14 +196,18 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         return ContextSpec(source, settings.filters, fromToolWindow = true)
     }
 
-    /** The actions are disabled until the operation has ended, however it ends. (That only one runs at a time is the service's rule.) */
+    /**
+     * The actions are disabled until the operation has ended, however it ends. They are disabled
+     * here and now, on the UI thread that an action runs on, not when the coroutine gets its turn:
+     * a second click cannot come in between. (That only one runs at a time is the service's rule.)
+     */
     private fun whileBusy(operation: suspend () -> Unit) {
+        setBusy(true)
         coroutineScope.launch(Dispatchers.EDT) {
-            busy = true
             try {
                 operation()
             } finally {
-                busy = false
+                setBusy(false)
             }
         }
     }
