@@ -59,24 +59,56 @@ fun interface RepositoryLocator {
 }
 
 /**
- * Turns what the user selected into a [ContextScope], which above all means choosing the root.
+ * Where the project is, for choosing a root.
  *
- * cfc reads the ignore files from its root downwards. So that the `.gitignore` of a repository
- * applies to every run, the root is the **root of the repository** the selection lies in, also
- * when the project that is open is a folder below it, and also when only a folder is selected.
- * What is selected then becomes a part of that root. Outside of any repository the root is the
- * project directory, and outside of that the selected directory itself (or the directory of the
- * selected files). The root is never a directory above all of these that merely happens to hold
- * the selection: a selection that has no root of its own is refused ([ScopeResolution.SeveralRoots]).
+ * @param directory the directory of the project, if it has one
+ * @param contentRoots the content roots of the project: where it keeps files outside of [directory]
  */
-class ContextScopes(private val repositories: RepositoryLocator = RepositoryLocator.GIT) {
-    /** @param projectDirectory the directory of the project, if it has one */
-    fun ofSelection(items: Collection<SelectedItem>, projectDirectory: Path?): ScopeResolution {
+data class ProjectPlaces(val directory: Path?, val contentRoots: List<Path> = emptyList()) {
+    /** The place of the project that holds [path]: its directory, else the outermost content root; `null` if [path] is outside the project. */
+    fun holding(path: Path): Path? =
+        (listOfNotNull(directory) + contentRoots.sortedBy { it.nameCount }).map { it.toAbsolutePath().normalize() }.firstOrNull { path.startsWith(it) }
+}
+
+/**
+ * Turns what the user selected into a [ContextScope], which above all means choosing the root.
+ * The root decides which ignore files apply, what is scanned, and what the paths of the document
+ * begin with. What is right depends on what the cfc in use does with the ignore files of a
+ * repository:
+ *
+ * **A cfc that applies the ignore files above its root** (`ignore_files_above`) gets the
+ * **project** as its root: the directory of the project (or the content root) that holds the
+ * selection. Nothing outside the project is scanned, the paths begin with the name of the project,
+ * and the rules of the repository apply all the same, because cfc reads them itself. Only a
+ * repository that lies in the project (a nested clone, or the project itself) is the root instead:
+ * it is a project of its own.
+ *
+ * **A cfc that reads ignore files from its root downwards only** (0.6.0) has to be run from the
+ * **root of the repository** for the rules of the repository to apply, also when the project is a
+ * folder below it; what is selected then becomes a part of that root. There is one limit: a
+ * repository that is or holds the user's home directory (dotfiles kept in git) is never the root.
+ * Running from there would scan the home directory for a project somewhere inside it. The root is
+ * then the project, and with such a cfc the ignore files above the project do not apply: that is
+ * the price, and it is paid only in this setup and only with a cfc of that kind.
+ *
+ * Outside of the project the root is the repository that holds the selection (not the home
+ * directory, with either cfc), else the selected directory itself, or the directory of the
+ * selected files. The root is never a directory that merely happens to hold everything that was
+ * selected: a selection whose parts have different roots is refused
+ * ([ScopeResolution.SeveralRoots]).
+ *
+ * @param home the home directory of the user, the upper bound for a repository that is taken as a root
+ */
+class ContextScopes(
+    private val repositories: RepositoryLocator = RepositoryLocator.GIT,
+    private val home: Path? = System.getProperty("user.home")?.let(Path::of),
+) {
+    /** @param ignoreFilesAbove whether the cfc in use applies the ignore files above its root (`CfcCapabilities.ignoreFilesAbove`) */
+    fun ofSelection(items: Collection<SelectedItem>, project: ProjectPlaces, ignoreFilesAbove: Boolean): ScopeResolution {
         val selected = withoutNested(items.map { it.copy(path = it.path.toAbsolutePath().normalize()) }.distinct())
         if (selected.isEmpty()) return ScopeResolution.Empty
 
-        val project = projectDirectory?.toAbsolutePath()?.normalize()
-        val roots = selected.map { rootOf(it, project) }.distinct()
+        val roots = selected.map { rootOf(it, project, ignoreFilesAbove) }.distinct()
         val root = roots.singleOrNull() ?: return ScopeResolution.SeveralRoots(roots.sorted())
 
         // The root itself is selected: the whole of it, no restriction.
@@ -92,10 +124,18 @@ class ContextScopes(private val repositories: RepositoryLocator = RepositoryLoca
         )
     }
 
-    /** The scope for "this directory, all of it": the directory as a part of its repository, or as a root of its own. */
-    fun ofDirectory(directory: Path): ContextScope {
+    /**
+     * The scope for "this directory, all of it", as the tool window names one.
+     *
+     * A cfc that applies the ignore files above its root is given the directory as its root: it
+     * is what was named, nothing else is scanned, and the document has the tree of it. For any
+     * other cfc the directory is a part of its repository (within the limit of the home
+     * directory), so that the ignore files of the repository apply; outside of a repository it is
+     * a root of its own.
+     */
+    fun ofDirectory(directory: Path, ignoreFilesAbove: Boolean): ContextScope {
         val named = directory.toAbsolutePath().normalize()
-        val repository = repositories.repositoryRoot(named)
+        val repository = if (ignoreFilesAbove) null else repositoryBelowHome(named)
         return if (repository == null || repository == named) {
             ContextScope.Directory(named)
         } else {
@@ -103,11 +143,25 @@ class ContextScopes(private val repositories: RepositoryLocator = RepositoryLoca
         }
     }
 
-    private fun rootOf(item: SelectedItem, project: Path?): Path {
+    private fun rootOf(item: SelectedItem, project: ProjectPlaces, ignoreFilesAbove: Boolean): Path {
         val directory = if (item.isDirectory) item.path else item.path.parent ?: item.path
-        return repositories.repositoryRoot(directory)
-            ?: project?.takeIf { item.path.startsWith(it) }
-            ?: directory
+        val repository = repositoryBelowHome(directory)
+        val place = project.holding(item.path)
+        return when {
+            // Outside of the project: the repository it belongs to, else what was selected.
+            place == null -> repository ?: directory
+            // A repository in the project is a project of its own, for every cfc.
+            repository != null && repository.startsWith(place) -> repository
+            // The project is a part of a repository: the root is the project if cfc reads the rules above it itself.
+            repository != null && !ignoreFilesAbove -> repository
+            else -> place
+        }
+    }
+
+    /** The repository that holds [directory], unless it is, or holds, the home directory of the user. */
+    private fun repositoryBelowHome(directory: Path): Path? {
+        val limit = home?.toAbsolutePath()?.normalize()
+        return repositories.repositoryRoot(directory)?.takeUnless { limit != null && limit.startsWith(it) }
     }
 
     /** Drops what lies below a selected directory: the directory already stands for it. */
