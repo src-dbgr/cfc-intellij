@@ -57,8 +57,10 @@ embedded. A project whose tool window was never used starts from them as well.
 
 ## Where a document is taken from
 
-`cfc` scans one directory, its root, and reads the ignore files from there downwards. The plugin
-chooses the root so that the ignore files of your repository always apply.
+`cfc` scans one directory, its root. The plugin chooses the root so that a document is the same
+whatever folder of a repository happens to be open, and so that the ignore files of the repository
+apply with every `cfc`: the bundled 0.6.0 reads ignore files from its root downwards only, later
+versions also read those of the directories above it, up to the root of the repository.
 
 - **The root is the root of the repository** (the nearest directory upwards with a `.git`) that
   the selection lies in. That holds also when the project you have open is a folder *below* the
@@ -77,14 +79,17 @@ chooses the root so that the ignore files of your repository always apply.
 
 What follows from a root that is larger than what you selected:
 
-- **The directory tree** in the document is the tree of the root. For a part of the root that
-  would be the wrong tree (one small file would carry the listing of a whole repository), so a
-  document of a selection has **no tree**; a document of a whole repository or directory has one,
-  if the tree is switched on. A `cfc` that can restrict the tree to the selection (announced for a
-  coming release) gives a selection its own tree; the plugin uses it when the `cfc` in use says it
-  can.
+- **The directory tree.** A document of a whole repository or directory has the tree of it, if the
+  tree is switched on. For a part of the root that would be the wrong tree: one small file would
+  carry the listing of a whole repository. So a document of a selection has the tree of **what is
+  embedded** (the files of the document and the folders that lead to them) if the `cfc` in use can
+  restrict its tree (`--tree selection`, in versions after 0.6.0), and **no tree** with a `cfc`
+  that cannot, such as the bundled 0.6.0.
 - **Folders are embedded as `cfc` sees them**: ignore files and "always ignore" respected. A folder
-  that an ignore file names therefore holds nothing for a document.
+  that an ignore file or a pattern hides therefore holds nothing for a document. A `cfc` after
+  0.6.0 reports such a folder as skipped ("an ignored folder"); with 0.6.0 it is silently empty
+  beside other folders. Selected alone, it is named in the "No file to embed" notification either
+  way.
 - **A file that is selected by name is embedded even if an ignore file or "always ignore" names
   it**: you asked for it. This is the one difference between selecting a folder and selecting the
   files in it.
@@ -94,10 +99,13 @@ What follows from a root that is larger than what you selected:
 
 ### Always ignore
 
-The patterns of the settings (default: `.git`, as `cfc` scans hidden files and the data of a
-repository is never context) are ignored in every scan, on top of the ignore files and of the
+The patterns of the settings are ignored in every scan, on top of the ignore files and of the
 ignore patterns of the tool window: what they match is not embedded with a folder and not shown in
 the tree. They do not apply to a file that is selected by name (see above).
+
+The default is `.git`: the data of a repository is never context, and `cfc` 0.6.0 lists it like
+any hidden directory. Later versions never list `.git`, `.hg`, `.svn` or `.jj`; with them the
+default is redundant and harmless. It stays for as long as a `cfc` that needs it may be in use.
 
 ### Limits
 
@@ -177,7 +185,11 @@ license texts in [`licenses/`](licenses/README.md) with those of the new archive
 
 What the plugin asks of `cfc` follows from what the `cfc` in use says it can do
 (`features` of `cfc version --json`), not from its version: a newer `cfc`, bundled or your own, is
-used to its abilities, and an older one through fallbacks.
+used to its abilities, and an older one through fallbacks. Two abilities matter beyond those the
+plugin requires: `directories_in_files` (selected folders are handed to `cfc` as they are, in one
+run) and `tree_selection` (a selection gets its own tree). The tests run against either kind:
+`CFC_TEST_BINARY` set to a `cfc` built from its repository runs the branches the bundled one
+does not reach.
 
 ### Supply chain
 
