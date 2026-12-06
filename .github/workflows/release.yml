@@ -21,7 +21,9 @@ permissions:
 #   publish         signs and publishes the zip that "build" made, from a clean checkout. The four secrets.
 #   github-release  attaches the signed zip to a release. The one job that may write to the repository.
 # The zip is passed on as an artifact and not built a second time: what is published is the file that was
-# tested and verified, bit for bit, and the job that holds the secrets compiles nothing and runs no test.
+# tested and verified, bit for bit. The job that holds the secrets still runs Gradle, which compiles the
+# build logic (buildSrc and build.gradle.kts) of the tagged commit and loads its plugins; it compiles no
+# code of the plugin, runs no test and no IDE, and does not run the Plugin Verifier.
 #
 # The actions are pinned by commit, as in build.yml.
 
