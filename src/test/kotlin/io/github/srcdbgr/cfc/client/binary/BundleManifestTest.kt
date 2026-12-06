@@ -6,13 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
-/** The bundle the build makes is the bundle the code expects: the two are written down in different places. */
+/** The manifest the build generates says what the build bundled: it is all the plugin knows of its binaries. */
 class BundleManifestTest {
     private val manifest = BundleManifest.load()
 
     @Test
-    fun `the build bundles exactly the targets the plugin knows`() {
-        assertEquals(BundledTarget.entries.map { it.triple }.toSet(), manifest.targets)
+    fun `the build bundles a binary for the four platforms the plugin promises`() {
+        assertEquals(
+            setOf(OsFamily.MACOS to CpuFamily.ARM64, OsFamily.MACOS to CpuFamily.X64, OsFamily.WINDOWS to CpuFamily.X64, OsFamily.LINUX to CpuFamily.X64),
+            manifest.targets.map { it.os to it.cpu }.toSet(),
+        )
     }
 
     @Test
@@ -22,7 +25,7 @@ class BundleManifestTest {
 
     @Test
     fun `every target has its executable and the licenses that go with it`() {
-        BundledTarget.entries.forEach { target ->
+        manifest.targets.forEach { target ->
             val directory = TestCfc.bundleDirectory.resolve(target.triple)
             assertEquals(
                 target.triple,

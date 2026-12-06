@@ -23,8 +23,9 @@ object TestCfc {
 
     private val resolved: Result<Path> by lazy {
         runCatching {
-            val installer = BundledBinaryInstaller(bundleDirectory, Files.createTempDirectory("cfc-test-run"), BundleManifest.load())
-            CfcBinaryResolver(HostPlatform.current(), installer).resolve(System.getenv("CFC_TEST_BINARY")).path
+            val manifest = BundleManifest.load()
+            val installer = BundledBinaryInstaller(bundleDirectory, Files.createTempDirectory("cfc-test-run"), manifest)
+            CfcBinaryResolver(HostPlatform.current(), manifest, installer).resolve(System.getenv("CFC_TEST_BINARY")).path
         }
     }
 

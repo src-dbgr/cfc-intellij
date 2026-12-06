@@ -34,16 +34,36 @@ class BundledBinaryInstaller(
         if (bundled == null || !Files.isRegularFile(bundled)) {
             throw CfcBinaryException(BinaryProblem.BundleMissing(target.triple, bundled?.toString()))
         }
-        if (makeExecutable(bundled)) return bundled
+        if (makeExecutable(bundled)) {
+            removeCopiesExcept(null)
+            return bundled
+        }
 
         val copy = runDirectory.resolve(manifest.cfcVersion).resolve(target.triple).resolve(target.executableName)
         try {
+            removeCopiesExcept(manifest.cfcVersion)
             if (!isCopyOf(copy, bundled)) copyAtomically(bundled, copy)
             if (makeExecutable(copy)) return copy
         } catch (e: IOException) {
             throw CfcBinaryException(BinaryProblem.InstallFailed(copy.toString(), e.message ?: e.javaClass.simpleName), e)
         }
         throw CfcBinaryException(BinaryProblem.InstallFailed(copy.toString(), "the file cannot be marked executable"))
+    }
+
+    /**
+     * Removes the copies earlier versions of the plugin made (and, if the binary now runs where it
+     * lies, every copy): they are several megabytes each and nothing refers to them any more.
+     * Best effort: a copy that cannot be removed does no harm.
+     */
+    private fun removeCopiesExcept(version: String?) {
+        if (!Files.isDirectory(runDirectory)) return
+        try {
+            Files.newDirectoryStream(runDirectory).use { copies ->
+                copies.filter { it.fileName.toString() != version }.forEach { it.toFile().deleteRecursively() }
+            }
+        } catch (_: IOException) {
+            // See above.
+        }
     }
 
     private fun makeExecutable(file: Path): Boolean = Files.isExecutable(file) || (markExecutable(file) && Files.isExecutable(file))
