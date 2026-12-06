@@ -10,14 +10,16 @@ data class CfcCapabilities(val features: Set<String>) {
     val missingRequired: Set<String> get() = REQUIRED - features
 
     /**
-     * `--files-from` takes directories: a named directory stands for the files below it, as cfc
-     * sees them. Without it the plugin resolves a selected directory to its files with a plan.
+     * `--files-from` takes directories: a named directory stands for the files the scan lists
+     * below it, and one the scan does not list (it is ignored) is reported with the skip reason
+     * `ignored`. Without it the plugin resolves a selected directory to its files with a plan.
      */
     val directoriesInFiles: Boolean get() = DIRECTORIES_IN_FILES in features
 
     /**
-     * `--tree-selection`: the directory tree of the document shows what is selected instead of the
-     * whole root. Without it a document of a selection gets no tree.
+     * `--tree selection`: the directory tree of the document shows the files of the document and
+     * the directories that lead to them, instead of the whole root. Without it a document of a
+     * selection gets no tree.
      */
     val treeSelection: Boolean get() = TREE_SELECTION in features
 
@@ -25,9 +27,7 @@ data class CfcCapabilities(val features: Set<String>) {
         /** `--files-from`, `--progress` and `--include-document`: what every invocation of the client relies on. */
         val REQUIRED: Set<String> = setOf("files_from", "progress", "include_document")
 
-        // Announced for a coming cfc release, which no bundled version has yet. A feature is named after its
-        // option, as the existing ones are (`files_from`, `--files-from`); the two names here and the option
-        // `--tree-selection` in CfcArguments are to be confirmed against that release when it is bundled.
+        // The abilities that came after cfc 0.6.0, as docs/cli.md of cfc names them.
         const val DIRECTORIES_IN_FILES: String = "directories_in_files"
         const val TREE_SELECTION: String = "tree_selection"
     }

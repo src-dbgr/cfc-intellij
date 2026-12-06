@@ -125,20 +125,22 @@ class CfcArgumentsTest {
     }
 
     @Test
-    fun `a tree of the selection is asked for by its option`() {
+    fun `a tree of the selection is asked for as the scope of the tree`() {
         val arguments = CfcArguments.of(CfcCommand.Plan(defaults.copy(files = listOf("a"), treeOfSelection = true))).arguments
 
-        assertEquals(listOf("plan", "--json", "--format=plain", "--tree-selection", "--files-from=-", "--null", "--", rootArgument), arguments)
+        assertEquals(listOf("plan", "--json", "--format=plain", "--tree=selection", "--files-from=-", "--null", "--", rootArgument), arguments)
     }
 
     @Test
-    fun `no tree is no tree of the selection either`() {
+    fun `no tree and a scope of the tree exclude each other for cfc, so only one of them is ever written`() {
         val arguments = CfcArguments.of(
             CfcCommand.Plan(CfcOptions(root, files = listOf("a"), filters = CfcFilters(includeTree = false), treeOfSelection = true)),
         ).arguments
 
         assertTrue("--no-tree" in arguments)
-        assertFalse("--tree-selection" in arguments)
+        assertFalse(arguments.any { it.startsWith("--tree") })
+        // The default scope, the project, is not written: a cfc from before the option does not know it.
+        assertFalse(CfcArguments.of(CfcCommand.Plan(defaults)).arguments.any { it.startsWith("--tree") })
     }
 
     @Test

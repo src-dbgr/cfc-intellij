@@ -55,9 +55,24 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         warn(CfcBundle.message("notification.several.roots.title"), CfcBundle.message("notification.several.roots.text") + listed)
     }
 
-    /** No file passes the filters and the ignore files: nothing was copied or written. */
-    fun nothingToEmbed() {
-        warn(CfcBundle.message("notification.nothing.to.embed.title"), CfcBundle.message("notification.nothing.to.embed.text"))
+    /**
+     * No file passes the filters and the ignore files: nothing was copied or written.
+     *
+     * @param emptyDirectories the selected folders that are known to hold nothing for a document (they are ignored)
+     */
+    fun nothingToEmbed(emptyDirectories: List<String>) {
+        val text = buildString {
+            append(CfcBundle.message("notification.nothing.to.embed.text"))
+            if (emptyDirectories.isNotEmpty()) {
+                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.folders"))
+                emptyDirectories.take(MAX_LISTED).forEach { append("<br>&nbsp;&nbsp;").append(StringUtil.escapeXmlEntities(it)) }
+                if (emptyDirectories.size > MAX_LISTED) {
+                    append("<br>&nbsp;&nbsp;").append(CfcBundle.message("notification.summary.more", emptyDirectories.size - MAX_LISTED))
+                }
+                append("<br>").append(CfcBundle.message("notification.nothing.to.embed.hint"))
+            }
+        }
+        warn(CfcBundle.message("notification.nothing.to.embed.title"), text)
     }
 
     /** A run was asked for while another one of this project is under way. */

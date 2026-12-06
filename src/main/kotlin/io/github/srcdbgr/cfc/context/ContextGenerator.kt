@@ -8,9 +8,11 @@ import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcOptions
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
+import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
+import io.github.srcdbgr.cfc.client.model.SkipReason
 import java.nio.file.Path
 
 /** Everything that determines a document: where it is taken from and what it is made of. */
@@ -28,7 +30,14 @@ typealias ProgressListener = (ProgressEvent) -> Unit
  * passes the filters and the ignore files. Such a document (a header and perhaps a tree) is not
  * produced: it would replace what is on the clipboard, or an earlier file, with nothing.
  */
-class NothingToEmbedException : Exception("No file to embed")
+class NothingToEmbedException(
+    /**
+     * The selected directories that stand for no file, as far as that is known: cfc reports them
+     * as ignored, or (with a cfc that takes files only) no file of the plan lies below them. As
+     * the document would show them.
+     */
+    val emptyDirectories: List<String> = emptyList(),
+) : Exception("No file to embed")
 
 /**
  * The use cases of the plugin, in terms of cfc commands: what the actions and the tool window
@@ -58,10 +67,10 @@ class ContextGenerator(private val client: CfcClient) {
      */
     suspend fun render(request: ContextRequest, maxOutputBytes: Long?, onProgress: ProgressListener? = null): ConcatResult {
         val resolved = resolve(request, onProgress)
-        if (resolved.selectsFiles == false) throw NothingToEmbedException()
+        if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
         // Whether the document holds anything shows in the document: it is in memory and is simply not handed out.
         val result = concat(resolved.options, ConcatDestination.InResult, maxOutputBytes, skippedFiles(), onProgress)
-        if (result.embeddedCount == 0) throw NothingToEmbedException()
+        if (result.embeddedCount == 0) throw NothingToEmbedException(ignoredDirectories(result.files))
         return result
     }
 
@@ -73,8 +82,11 @@ class ContextGenerator(private val client: CfcClient) {
     suspend fun save(request: ContextRequest, file: Path, onProgress: ProgressListener? = null): ConcatResult {
         val resolved = resolve(request, onProgress)
         // A file is written by cfc itself, so whether there is anything to write is asked beforehand, unless it is known.
-        val selectsFiles = resolved.selectsFiles ?: (client.plan(resolved.options, NO_FILES, onProgress).selectedCount > 0)
-        if (!selectsFiles) throw NothingToEmbedException()
+        if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
+        if (resolved.selectsFiles == null) {
+            val plan = client.plan(resolved.options, FileFilter.first(MAX_LISTED_FILES) { it.skipped?.reason == SkipReason.IGNORED }, onProgress)
+            if (plan.selectedCount == 0) throw NothingToEmbedException(ignoredDirectories(plan.files))
+        }
         return concat(resolved.options, ConcatDestination.ToFile(file), null, skippedFiles(), onProgress)
     }
 
@@ -90,8 +102,9 @@ class ContextGenerator(private val client: CfcClient) {
      * The options of a run.
      *
      * @param selectsFiles whether the run selects at least one file, if resolving it has already shown that; else `null`
+     * @param emptyDirectories the selected directories that resolving has shown to stand for no file
      */
-    private class Resolved(val options: CfcOptions, val selectsFiles: Boolean?)
+    private class Resolved(val options: CfcOptions, val selectsFiles: Boolean?, val emptyDirectories: List<String> = emptyList())
 
     private suspend fun resolve(request: ContextRequest, onProgress: ProgressListener?): Resolved {
         val filters = request.filters.copy(ignorePatterns = (request.alwaysIgnore + request.filters.ignorePatterns).distinct())
@@ -104,11 +117,14 @@ class ContextGenerator(private val client: CfcClient) {
     /**
      * A selection is a list of paths for cfc, and a tree of its own.
      *
-     * **The tree.** The tree of cfc is the tree of its root. For a selection that is the wrong
-     * tree: one small file would carry the listing of a whole repository. A cfc that can restrict
-     * the tree to the selection is asked to; with any other, a selection gets no tree.
+     * **The tree.** By default the tree of cfc is the tree of its root. For a selection that is
+     * the wrong tree: one small file would carry the listing of a whole repository. A cfc that can
+     * restrict the tree to what is embedded is asked to (`--tree selection`); with any other, a
+     * selection gets no tree. Either way cfc then need not walk the root for files that are named.
      *
-     * **Directories.** A cfc that takes directories in its list is handed them as they are.
+     * **Directories.** A cfc that takes directories in its list is handed them as they are: a
+     * directory stands for the files its scan lists below it, and one the scan does not list comes
+     * back with the skip reason `ignored`.
      * For any other, a selected directory is resolved to its files first, by cfc itself: a plan of
      * the root with the same filters lists every file that would be embedded (ignore files
      * respected), and those below a selected directory are kept. The plugin decides nothing about
@@ -130,10 +146,16 @@ class ContextGenerator(private val client: CfcClient) {
         if (capabilities.directoriesInFiles || scope.directories.isEmpty()) {
             return Resolved(options.copy(files = scope.files + scope.directories), selectsFiles = null)
         }
-        val files = (scope.files + filesBelow(scope.directories, options, onProgress)).distinct()
+        val below = filesBelow(scope.directories, options, onProgress)
+        val files = (scope.files + below).distinct()
         // The files of the directories are known to be selected. Whether files that were named beside them pass
         // the filters is open; and if there is no file at all, there is nothing to select.
-        return Resolved(options.copy(files = files), selectsFiles = if (scope.files.isEmpty()) files.isNotEmpty() else null)
+        return Resolved(
+            options.copy(files = files),
+            selectsFiles = if (scope.files.isEmpty()) files.isNotEmpty() else null,
+            emptyDirectories = scope.directories.filter { directory -> below.none { it.startsWith("$directory/") } }
+                .map { "${scope.root.fileName}/$it" },
+        )
     }
 
     /** The files a run over the root would embed that lie below one of [directories]; only their paths are kept. */
@@ -147,13 +169,15 @@ class ContextGenerator(private val client: CfcClient) {
     private fun ancestors(relativePath: String): Sequence<String> =
         generateSequence(relativePath.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
 
+    /** The directories cfc reports as named and not listed by its scan, as the document would show them. */
+    private fun ignoredDirectories(files: List<FileEntry>): List<String> =
+        files.filter { it.skipped?.reason == SkipReason.IGNORED }.map { it.displayPath }
+
     /** The files a notification names: those whose content is not in the document. */
     private fun skippedFiles(): FileFilter = FileFilter.first(MAX_LISTED_FILES) { it.skipped != null }
 
     companion object {
         /** How many files a result holds for showing; the counts of a result are those of all files. */
         const val MAX_LISTED_FILES: Int = 20_000
-
-        private val NO_FILES = FileFilter { false }
     }
 }
