@@ -284,14 +284,16 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(notifications.isEmpty())
     }
 
-    fun `test a directory below the root of a repository is taken from the repository`() {
+    fun `test a directory below the root of a repository is previewed with the ignore files of the repository`() {
         sample.write("src/debug.log", "ignored by the .gitignore of the root\n")
         val spec = ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters())
 
         val plan = checkNotNull(await { service.preview(spec) })
 
-        assertEquals(sample.root.toString(), plan.root)
-        assertEquals(listOf("src/main.rs", "src/util/strings.rs"), plan.files.map { it.relativePath })
+        // Either way the file the .gitignore of the root names is not listed; what differs is from where cfc is run.
+        assertEquals(listOf("main.rs", "strings.rs"), plan.files.map { it.relativePath!!.substringAfterLast('/') })
+        val readsAbove = await { CfcService.getInstance().probe(CfcSettings.getInstance().customBinaryPath) }.capabilities.ignoreFilesAbove
+        assertEquals((if (readsAbove) sample.root.resolve("src") else sample.root).toString(), plan.root)
     }
 
     // --- failures --------------------------------------------------------------------------------
