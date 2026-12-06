@@ -3,6 +3,8 @@ package io.github.srcdbgr.cfc.platform
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.openapi.wm.ToolWindowEP
@@ -15,6 +17,7 @@ import io.github.srcdbgr.cfc.notification.UserPrompts
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.toolwindow.LlmContextToolWindowFactory
 import io.github.srcdbgr.cfc.ui.IdeUserPrompts
+import javax.swing.KeyStroke
 
 /** What `plugin.xml` declares is what the code refers to, and it loads. */
 class PluginRegistrationTest : BasePlatformTestCase() {
@@ -78,5 +81,47 @@ class PluginRegistrationTest : BasePlatformTestCase() {
 
     fun `test the prompts of the notifications are the dialogs of the IDE`() {
         assertInstanceOf(project.getService(UserPrompts::class.java), IdeUserPrompts::class.java)
+    }
+
+    // --- the keyboard shortcut -------------------------------------------------------------------
+
+    private val copyAction = "io.github.srcdbgr.cfc.CopyAsLlmContext"
+
+    private fun keymap(name: String) = checkNotNull(KeymapManager.getInstance().getKeymap(name)) { "no keymap $name" }
+
+    fun `test Copy as LLM Context has its shortcut in the default keymap`() {
+        assertEquals(
+            listOf(KeyboardShortcut(KeyStroke.getKeyStroke("control alt shift Z"), null)),
+            keymap("\$default").getShortcuts(copyAction).toList(),
+        )
+    }
+
+    fun `test on macOS the shortcut is the same key with the Command key, and only that`() {
+        listOf("Mac OS X", "Mac OS X 10.5+").forEach { name ->
+            assertEquals(
+                name,
+                listOf(KeyboardShortcut(KeyStroke.getKeyStroke("meta alt shift Z"), null)),
+                keymap(name).getShortcuts(copyAction).toList(),
+            )
+        }
+    }
+
+    fun `test the shortcut belongs to no other action of the IDE under test, in any of its default keymaps`() {
+        mapOf(
+            "\$default" to "control alt shift Z",
+            "Default for XWin" to "control alt shift Z",
+            "Default for GNOME" to "control alt shift Z",
+            "Default for KDE" to "control alt shift Z",
+            "Mac OS X" to "meta alt shift Z",
+            "Mac OS X 10.5+" to "meta alt shift Z",
+            "macOS System Shortcuts" to "meta alt shift Z",
+        ).forEach { (name, keys) ->
+            assertEquals(name, listOf(copyAction), keymap(name).getActionIdList(KeyboardShortcut(KeyStroke.getKeyStroke(keys), null)))
+        }
+    }
+
+    fun `test Save has no shortcut of its own`() {
+        // No combination of this kind is free in every default keymap for a second action; it is left to the user.
+        assertEquals(0, keymap("\$default").getShortcuts("io.github.srcdbgr.cfc.SaveLlmContextAs").size)
     }
 }

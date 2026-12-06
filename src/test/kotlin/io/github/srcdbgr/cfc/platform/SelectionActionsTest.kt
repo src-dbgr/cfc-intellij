@@ -81,4 +81,15 @@ class SelectionActionsTest : BasePlatformTestCase() {
             assertEquals(ActionUpdateThread.BGT, action.actionUpdateThread)
         }
     }
+
+    fun `test in an editor the actions take the file of the editor`() {
+        // An editor offers its file, not an array of files.
+        fun available(file: VirtualFile) = actions.map { action ->
+            val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.VIRTUAL_FILE, file).build()
+            TestActionEvent.createTestEvent(action, context).also(action::update).presentation.isEnabledAndVisible
+        }
+
+        assertEquals(listOf(true, true), available(localFile))
+        assertEquals(listOf(false, false), available(LightVirtualFile("scratch.txt", "not on disk")))
+    }
 }

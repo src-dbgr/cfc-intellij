@@ -15,7 +15,7 @@ import io.github.srcdbgr.cfc.ui.SaveTargetChooser
 
 /**
  * An action on the files and folders that are selected (in the Project view, or wherever files
- * are selected). It is there for a selection of local files: cfc reads the disk, so a file inside
+ * are selected), or on the file of the editor that has the focus. It is there for a selection of local files: cfc reads the disk, so a file inside
  * an archive or on a remote system is none it could embed.
  *
  * The run uses the defaults of the settings and no filter: what is selected is what is embedded.
@@ -35,8 +35,17 @@ abstract class SelectionContextAction : DumbAwareAction() {
 
     protected abstract fun perform(project: Project, spec: ContextSpec)
 
-    private fun selection(event: AnActionEvent): List<VirtualFile>? =
-        event.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)?.takeIf { files -> files.isNotEmpty() && files.all(LocalFiles::isLocal) }?.toList()
+    /**
+     * What the action acts on: the files that are selected where the focus is (the Project view,
+     * a list of changes, …), and in an editor the file of that editor. So the keyboard shortcut
+     * takes the selection of the Project view while that has the focus, and the current file while
+     * an editor has it, as every action on files does.
+     */
+    private fun selection(event: AnActionEvent): List<VirtualFile>? {
+        val files = event.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)?.toList()?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(event.getData(CommonDataKeys.VIRTUAL_FILE))
+        return files.takeIf { it.isNotEmpty() && it.all(LocalFiles::isLocal) }
+    }
 }
 
 /** Copy as LLM Context: the document of the selection goes to the clipboard. */
