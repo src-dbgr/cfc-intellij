@@ -1,12 +1,21 @@
 package io.github.srcdbgr.cfc.toolwindow
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.CfcWarning
@@ -24,29 +33,55 @@ import io.github.srcdbgr.cfc.ui.ProjectViewSelection
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.jetbrains.annotations.Nls
 import java.awt.BorderLayout
-import javax.swing.JButton
+import java.awt.Dimension
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 
 /**
- * The content of the tool window: the form above, the result of the last preview or token count
- * below. It holds no logic of its own: a button reads the form, remembers it for the project and
- * asks the [LlmContextService].
+ * The content of the tool window. From top to bottom:
+ *
+ * - a **toolbar** with what can be done (Preview, Count Tokens, Copy, Save…), which is always in
+ *   view, however the rest is scrolled;
+ * - the **form** ([ContextForm]): it takes the height it needs, up to a part of the window, and
+ *   scrolls beyond that;
+ * - the **result** of the last preview or token count: one line of summary and the table of the
+ *   files ([FileTable]), which takes all the height that is left.
+ *
+ * It holds no logic of its own: an action reads the form, remembers it for the project and asks
+ * the [LlmContextService].
  */
 class LlmContextPanel(private val project: Project, parentDisposable: Disposable) {
     private val service = LlmContextService.getInstance(project)
     private val coroutineScope = ToolWindowScope.getInstance(project).forPanel(parentDisposable)
-    private val buttons = mutableListOf<JButton>()
     private val summary = JBLabel(CfcBundle.message("toolwindow.summary.none")).apply { border = JBUI.Borders.empty(6, 8) }
     private val table = FileTable()
 
-    private val form = ContextForm(project, parentDisposable, CfcProjectSettings.getInstance(project).toolWindow) {
-        buttons += button(CfcBundle.message("toolwindow.button.preview")) { preview() }.component
-        buttons += button(CfcBundle.message("toolwindow.button.tokens")) { countTokens() }.component
-        buttons += button(CfcBundle.message("toolwindow.button.copy")) { copy() }.component
-        buttons += button(CfcBundle.message("toolwindow.button.save")) { save() }.component
+    /** Whether an operation of this tool window is under way: its actions are disabled meanwhile. */
+    private var busy = false
+
+    private val form = CfcProjectSettings.getInstance(project).let { remembered ->
+        ContextForm(
+            project,
+            parentDisposable,
+            remembered.toolWindow,
+            FormSections(moreFilters = remembered.moreFiltersExpanded, document = remembered.documentExpanded),
+            onSectionsChanged = { sections ->
+                remembered.moreFiltersExpanded = sections.moreFilters
+                remembered.documentExpanded = sections.document
+            },
+        )
     }
+
+    /** What the toolbar offers, in its order. */
+    val actions: List<AnAction> = listOf(
+        action(CfcBundle.message("toolwindow.button.preview"), CfcBundle.message("toolwindow.button.preview.description"), AllIcons.Actions.Preview) { preview() },
+        action(CfcBundle.message("toolwindow.button.tokens"), CfcBundle.message("toolwindow.button.tokens.description"), AllIcons.Actions.ListFiles) { countTokens() },
+        action(CfcBundle.message("toolwindow.button.copy"), CfcBundle.message("toolwindow.button.copy.description"), AllIcons.Actions.Copy) { copy() },
+        action(CfcBundle.message("toolwindow.button.save"), CfcBundle.message("toolwindow.button.save.description"), AllIcons.Actions.MenuSaveall) { save() },
+    )
 
     /** The files a notification handed over for narrowing a document down; the source "given files" of the form. */
     private var givenFiles: List<VirtualFile> = emptyList()
@@ -61,13 +96,57 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         )
     }
 
-    val component: JComponent = OnePixelSplitter(true, 0.6f).apply {
-        firstComponent = ScrollPaneFactory.createScrollPane(form.component.apply { border = JBUI.Borders.empty(4, 10) }, true)
-        secondComponent = JPanel(BorderLayout()).apply {
-            add(summary, BorderLayout.NORTH)
-            add(ScrollPaneFactory.createScrollPane(table.component, true), BorderLayout.CENTER)
+    val component: JComponent = SimpleToolWindowPanel(true, true).apply {
+        val bar = ActionManager.getInstance().createActionToolbar(TOOLBAR_PLACE, DefaultActionGroup(actions), true)
+        bar.targetComponent = this
+        toolbar = bar.component
+        setContent(
+            JPanel(BorderLayout()).apply {
+                add(FormPane(form.component.apply { border = JBUI.Borders.empty(4, 10) }), BorderLayout.NORTH)
+                add(
+                    JPanel(BorderLayout()).apply {
+                        add(summary, BorderLayout.NORTH)
+                        add(ScrollPaneFactory.createScrollPane(table.component, true), BorderLayout.CENTER)
+                    },
+                    BorderLayout.CENTER,
+                )
+            },
+        )
+    }
+
+    /**
+     * The form in a scroll pane that is as high as the form, as long as that is no more than
+     * [MAX_FORM_SHARE] of the window: so a form with its sections folded takes a few rows and leaves
+     * the rest to the table, and one with every section open scrolls instead of pushing the table out.
+     */
+    private class FormPane(private val form: JComponent) : JBScrollPane(form) {
+        init {
+            border = JBUI.Borders.empty()
+            horizontalScrollBarPolicy = HORIZONTAL_SCROLLBAR_NEVER
+        }
+
+        override fun getPreferredSize(): Dimension {
+            val wanted = form.preferredSize.height
+            val available = parent?.height?.takeIf { it > 0 } ?: return Dimension(super.getPreferredSize().width, wanted)
+            return Dimension(super.getPreferredSize().width, minOf(wanted, (available * MAX_FORM_SHARE).toInt()))
         }
     }
+
+    /** An action of the toolbar, with its text beside its icon: the four are few, and a word says more than an icon. */
+    private fun action(@Nls text: String, @Nls description: String, icon: Icon, perform: () -> Unit): AnAction =
+        object : DumbAwareAction(text, description, icon) {
+            init {
+                templatePresentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
+            }
+
+            override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+            override fun update(event: AnActionEvent) {
+                event.presentation.isEnabled = !busy
+            }
+
+            override fun actionPerformed(event: AnActionEvent) = perform()
+        }
 
     private fun preview() {
         val spec = spec() ?: return
@@ -107,14 +186,14 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         return ContextSpec(source, settings.filters, fromToolWindow = true)
     }
 
-    /** The buttons are disabled until the operation has ended, however it ends. (That only one runs at a time is the service's rule.) */
+    /** The actions are disabled until the operation has ended, however it ends. (That only one runs at a time is the service's rule.) */
     private fun whileBusy(operation: suspend () -> Unit) {
         coroutineScope.launch(Dispatchers.EDT) {
-            buttons.forEach { it.isEnabled = false }
+            busy = true
             try {
                 operation()
             } finally {
-                buttons.forEach { it.isEnabled = true }
+                busy = false
             }
         }
     }
@@ -154,4 +233,11 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
     /** Says so if the table holds fewer files than the run has: a result keeps a bounded number of them. */
     private fun listed(shown: Int, total: Int): String =
         if (shown < total) " " + CfcBundle.message("toolwindow.summary.listed", shown) else ""
+
+    private companion object {
+        const val TOOLBAR_PLACE = "CfcLlmContextToolbar"
+
+        /** The most of the height of the window the form takes before it scrolls. */
+        const val MAX_FORM_SHARE = 0.6
+    }
 }

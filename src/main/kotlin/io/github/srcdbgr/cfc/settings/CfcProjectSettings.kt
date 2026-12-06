@@ -116,6 +116,10 @@ class CfcProjectSettings : PersistentStateComponent<CfcProjectSettings.State> {
         @Property(surroundWithTag = false)
         @JvmField
         var filters: FiltersState = FiltersState()
+
+        /** Which of the sections of the form that are folded by default are open. How the form looks, not what it is set to. */
+        @JvmField var moreFiltersExpanded: Boolean = false
+        @JvmField var documentExpanded: Boolean = false
     }
 
     private var state = State()
@@ -136,12 +140,29 @@ class CfcProjectSettings : PersistentStateComponent<CfcProjectSettings.State> {
             }
         }
         set(value) {
+            val (moreFilters, document) = state.moreFiltersExpanded to state.documentExpanded
             state = State().apply {
+                moreFiltersExpanded = moreFilters
+                documentExpanded = document
                 remembered = true
                 scopeMode = value.scopeMode
                 directory = value.directory
                 filters = FiltersState.of(value.filters)
             }
+        }
+
+    /** Whether the section "More filters" of the form is open. Remembered on its own: opening a section sets no filter. */
+    var moreFiltersExpanded: Boolean
+        get() = state.moreFiltersExpanded
+        set(value) {
+            state.moreFiltersExpanded = value
+        }
+
+    /** Whether the section "Document" of the form is open. */
+    var documentExpanded: Boolean
+        get() = state.documentExpanded
+        set(value) {
+            state.documentExpanded = value
         }
 
     companion object {
