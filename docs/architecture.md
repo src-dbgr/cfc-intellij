@@ -25,15 +25,15 @@ free of the IDE: nothing in `client.*` or `context` refers to `com.intellij`, ex
 | 4    | `client.exec`      | `CfcExecutor`: one command on one executable (arguments, process, decoding, limits, failures).    |
 | 5    | `client.binary`    | Which executable: `BundleManifest` and `BundledTarget` (what is bundled, as the build says), `BundledBinaryInstaller` (make it runnable), `CfcBinaryResolver` (custom path or bundle), `CfcBinaryVerifier` (`version --json`), `CachingBinaryProvider`, `VerifiedBinary`. |
 | 6    | `client`           | `CfcClient`: the commands as suspending functions on the verified binary, and what it can do.     |
-| 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save). No IDE. |
+| 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save), `BaseBranch` (the branch that is suggested to tell changes from). No IDE. |
 | 8    | `settings`         | State only: `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers, and the conversion between the model and what the IDE stores). |
 | 9    | `presentation`     | `Presentation`, `FormatNames`: the one mapping from model values to texts.                         |
 | 10   | `notification`     | `CfcNotifier` (what a run did or why it did not) and `UserPrompts`, the interface through which a notification asks for a dialog. |
 | 11   | `services`         | `CfcService` (application; the composition root of the client), `LlmContextService` (project; the use cases) and its parts: `ContextRequestResolver`, `BackgroundProgress`, `ClipboardWriter`, `ProjectDirectory`. |
-| 12   | `ui`               | Dialogs and shared fields: `SaveTargetChooser`, `ProjectViewSelection`, `IdeUserPrompts` (implements `UserPrompts`), the size, list and format fields. |
+| 12   | `ui`               | Dialogs and shared fields: `SaveTargetChooser`, `RevisionPrompt`, `ProjectViewSelection`, `IdeUserPrompts` (implements `UserPrompts`), the size, token, list and format fields. |
 | 13   | `settings.ui`      | `CfcConfigurable`, the settings page.                                                              |
 | 13   | `toolwindow`       | The tool window: `ContextForm`, `FileTable`, `LlmContextPanel`.                                    |
-| 13   | `actions`          | The two context menu actions.                                                                      |
+| 13   | `actions`          | The context menu actions: on a selection, and on the changed files of its root.                    |
 
 Two places invert a dependency instead of pointing upwards:
 
@@ -57,8 +57,9 @@ Two places invert a dependency instead of pointing upwards:
   by it and generates `cfc-bundle.properties` from it; the plugin reads that and has no list of
   targets and no version of its own. Raising the bundled version changes that one file.
 - **One place that knows what a `cfc` can do.** `CfcCapabilities` reads the `features` of
-  `cfc version --json`. `ContextGenerator` asks it and falls back (below); nothing else looks at a
-  version or a feature.
+  `cfc version --json`. `ContextGenerator` asks it and falls back (below), and whoever offers
+  something only some `cfc` can do asks it for that ability by its property (`changed`,
+  `tokenBudget`); nothing else looks at a version or at the name of a feature.
 - **One wording.** Skip reasons, error kinds and binary problems are values in the client and are
   worded in `Presentation` only.
 - **One project directory.** `ProjectDirectory` is the only notion of it.
@@ -145,6 +146,68 @@ about itself; it words it when a `cfc` reports it.
 
 The pattern `.git` that is always ignored by default belongs to the fallback as well: 0.6.0 lists
 `.git`, later versions never do.
+
+### The changed files, and a budget of tokens
+
+Two abilities of `cfc` 0.8.0 have no fallback: the plugin implements none of `cfc`'s logic, so it
+neither asks git what has changed nor counts tokens to choose files. What it does is offer them
+where the `cfc` in use has them, and say so where it has not.
+
+- **`changed`.** The two actions on the changed files make a request with `ChangedFiles` (a
+  revision to tell the changes from, or none; with the diff, or without), which `CfcArguments`
+  writes as `--changed`, `--since=` and `--diff`. **The scope is the root, not the selection**
+  (`ContextScopes.ofRootOf`): "what have I changed" means the work at hand, wherever in it the
+  file is that happens to be open, and an action that gave another answer in every editor would
+  have to be explained. The root is chosen as for a selection, so the paths and the ignore files
+  are those of every other document of that project; with nothing selected it is the directory of
+  the project. The tree is left to `cfc`, whose default for such a run is the tree of the changed
+  files.
+- **A document of the changes is worth having without a file.** Elsewhere a document without the
+  content of any file is not produced. A run of the changed files whose every change is a deleted
+  file (or a binary one, or one that did not fit the budget) still says what has changed, in its
+  list of the changes and in the diff. For such a run "nothing" is a run that lists no file at
+  all, and the notification then says that nothing has changed, and since when.
+- **The branch that is suggested** for "since a branch" is read from the files of the repository
+  (`BaseBranch`: what `origin/HEAD` points to, else a local `main` or `master`), as the repository
+  itself is found: without the IDE's version control plugin, which is an optional one and would
+  be a dependency, and without running git. It fills a text field; what a revision is, git says
+  when the run is made. A text that begins with `-` is refused by the dialog and again by `cfc`,
+  and is written as the value of its option like every other (`--since=…`).
+- **`token_budget`.** The budget is a setting of the application, not a filter: it is a limit that
+  holds for every document, so `ContextRequestResolver` adds it to every request (for a `cfc` that
+  keeps one), next to the patterns that are always ignored, and `CfcArguments` writes
+  `--token-budget=`. Which files are taken is `cfc`'s rule, and its document. What was left out
+  comes back as `skipped.reason` `over_budget`; `CfcJson` counts those files while it reads the
+  stream, over all of them and whatever the caller keeps, so the number a notification says is
+  exact for a project of any size. A notification says the number and not the names (they may be
+  most of a project); the preview of the tool window lists them. With a budget `cfc plan` reads
+  the files, as only that tells which fit: a preview then costs what the run costs, and says
+  exactly what the run will say.
+- **A `cfc` that cannot is told when it is asked, not by a greyed-out entry.** The actions on the
+  changed files stay enabled with an older `cfc` of the user's own: called, they say that they
+  need a newer one, with the way to the settings (`LlmContextService.changesAvailable`, from what
+  `CfcService.knownCapabilities` knows without waiting for a process; a `cfc` that has not
+  answered yet is asked by the run, which says the same). An entry that is disabled explains
+  nothing in a menu. The field of the budget in the settings is disabled, with a line that says
+  why, once the `cfc` in use has answered (the page asks it in the background), and after
+  **Test** for the `cfc` that was tested.
+- **Git is started only in a trusted project.** For `--changed`, `cfc` runs git, and git runs the
+  filters the repository configures (as `git status` does there): programs a repository names. So
+  `ProjectTrust` is asked three times: the actions are disabled in a project that is not trusted
+  and say why, a call that arrives all the same is answered with a notification before anything
+  is read or asked, and `LlmContextService` makes no run with `ChangedFiles` there, whoever asks.
+  Every other run of the plugin starts no program but `cfc`.
+- **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
+  follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
+  each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
+  `git check-ref-format` would take it for a branch, and has 500 ms for all of it.
+- **With a budget, a count is the count of what Copy gives.** Count Tokens measures the document
+  of the files that fit, not the whole selection; the summary begins with "Counted within the budget
+  of 100k" and how many files were left out, so the number is not read as the size of the project.
+  It begins with it because the line is cut off at its end where the tool window is narrow; its
+  tooltip says all of it.
+  After `output_too_large` no estimate is asked for where there is a budget: its plan would read
+  every file again, without progress, for one number.
 
 ### Bounded memory
 
@@ -309,6 +372,6 @@ settings.
 
 | Kind        | What                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------ |
-| Unit        | Arguments from options; JSON and progress parsing of outputs captured from a real `cfc` (`src/test/fixtures/capture.sh` regenerates them), as a stream with filters and limits, plus what a later `cfc` may add; binary resolution per OS and architecture; the executor, verifier and cache against a fake process; roots and scopes; the use cases with and without each ability of `cfc`; the layering; the message bundle. |
-| Integration | The client against a real `cfc` (the bundled one, or the one `CFC_TEST_BINARY` names: a build with the later abilities runs the tests of that branch, which are skipped otherwise) on a temporary project: plan, concat, a selection on standard input, a project below the root of its repository, one file without the tree of its root, an ignored folder, too large, usage and other errors, a program that writes without end, cancellation (no temporary file left; on Unix, not by killing). |
-| Platform    | In a light IDE, with the plugin loaded from a sandbox laid out as an installation: the registrations of `plugin.xml`, when the actions are enabled, the settings and their persistence, the form and the settings page, and the service from a selection to the clipboard and the notifications (several roots, nothing to embed, one run at a time), with the bundled `cfc` found beside the plugin's jar. |
+| Unit        | Arguments from options; JSON and progress parsing of outputs captured from a real `cfc` (`src/test/fixtures/capture.sh` regenerates them; `--changes` those of the changed files and of a budget, from a repository it makes with git), as a stream with filters and limits, plus what a later `cfc` may add; the branch that is suggested, from repositories laid out on disk; binary resolution per OS and architecture; the executor, verifier and cache against a fake process; roots and scopes; the use cases with and without each ability of `cfc`; the layering; the message bundle. |
+| Integration | The client against a real `cfc` (the bundled one, or the one `CFC_TEST_BINARY` names: a build with the later abilities runs the tests of that branch, which are skipped otherwise) on a temporary project: plan, concat, a selection on standard input, a project below the root of its repository, one file without the tree of its root, an ignored folder, the changed files of a repository made with the git of the machine (skipped where there is none), a budget of tokens, too large, usage and other errors, a program that writes without end, cancellation (no temporary file left; on Unix, not by killing). |
+| Platform    | In a light IDE, with the plugin loaded from a sandbox laid out as an installation: the registrations of `plugin.xml`, when the actions are enabled, the settings and their persistence, the form and the settings page, and the service from a selection to the clipboard and the notifications (several roots, nothing to embed, one run at a time, the changed files, a budget, and a `cfc` that says of itself that it can do neither), with the bundled `cfc` found beside the plugin's jar. |

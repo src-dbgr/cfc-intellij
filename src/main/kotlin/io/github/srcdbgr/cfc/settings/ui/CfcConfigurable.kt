@@ -1,6 +1,10 @@
 package io.github.srcdbgr.cfc.settings.ui
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.observable.properties.AtomicBooleanProperty
+import com.intellij.openapi.observable.util.not
 import com.intellij.openapi.options.BoundSearchableConfigurable
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.DialogPanel
@@ -16,17 +20,20 @@ import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.ui.formatComboBox
 import io.github.srcdbgr.cfc.ui.listField
 import io.github.srcdbgr.cfc.ui.sizeField
+import io.github.srcdbgr.cfc.ui.tokenField
 
 /** Settings | Tools | cfc: the page that edits [CfcSettings]. */
 class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.title"), "cfc", CfcPlugin.SETTINGS_ID) {
     private val settings get() = CfcSettings.getInstance()
     private var page: DialogPanel? = null
+    private val tokenBudgetKept = AtomicBooleanProperty(true)
 
     /** The settings dialog applies a page without asking its fields; an invalid field must not be applied as "empty". */
     override fun apply() {
@@ -42,6 +49,14 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
     override fun createPanel(): DialogPanel {
         lateinit var binaryField: TextFieldWithBrowseButton
         val testResult = JBLabel()
+        // Whether the cfc in use keeps a budget of tokens. Until it has said so it is taken to: the bundled one does.
+        val service = CfcService.getInstance()
+        service.knownCapabilities()?.let(::show) ?: service.learnCapabilities { capabilities ->
+            // The page is in a dialog; it is told there, in the modality of that dialog, if it is still open.
+            page?.let { open ->
+                ApplicationManager.getApplication().invokeLater({ if (page === open) show(capabilities) }, ModalityState.stateForComponent(open))
+            }
+        }
 
         return panel {
             group(CfcBundle.message("settings.group.executable")) {
@@ -56,7 +71,7 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
                         .component
                 }
                 row {
-                    button(CfcBundle.message("settings.binary.test")) { test(binaryField.text, testResult) }
+                    button(CfcBundle.message("settings.binary.test")) { test(binaryField.text, testResult)?.let(::show) }
                     cell(testResult)
                 }
             }
@@ -67,6 +82,18 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
                 row(CfcBundle.message("settings.max.clipboard")) {
                     sizeField({ settings.maxClipboardBytes ?: 0 }, { settings.maxClipboardBytes = it.takeIf { size -> size > 0 } })
                         .comment(CfcBundle.message("settings.max.clipboard.comment", Presentation.size(CfcService.MAX_DOCUMENT_BYTES)))
+                }
+                row(CfcBundle.message("settings.token.budget")) {
+                    tokenField({ settings.tokenBudget }, { settings.tokenBudget = it })
+                        .comment(CfcBundle.message("settings.token.budget.comment"))
+                        .enabledIf(tokenBudgetKept)
+                }
+                row {
+                    comment(CfcBundle.message("settings.token.budget.unsupported"))
+                }.visibleIf(tokenBudgetKept.not())
+                row {
+                    checkBox(CfcBundle.message("settings.changes.diff")).bindSelected(settings::changesWithDiff)
+                        .comment(CfcBundle.message("settings.changes.diff.comment"))
                 }
                 row {
                     checkBox(CfcBundle.message("settings.respect.gitignore")).bindSelected(settings::respectGitignore)
@@ -84,18 +111,29 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
         }.also { page = it }
     }
 
-    /** Asks the executable of the field what it is; modal, as the page cannot be worked with meanwhile. */
-    private fun test(customPath: String, result: JBLabel) {
-        val (text, ok) = try {
-            val binary = runWithModalProgressBlocking(ModalTaskOwner.component(result), CfcBundle.message("settings.binary.testing")) {
+    /**
+     * Asks the executable of the field what it is; modal, as the page cannot be worked with meanwhile.
+     *
+     * @return what that executable can do; `null` if it is no usable cfc
+     */
+    private fun test(customPath: String, result: JBLabel): CfcCapabilities? {
+        val binary = try {
+            runWithModalProgressBlocking(ModalTaskOwner.component(result), CfcBundle.message("settings.binary.testing")) {
                 CfcService.getInstance().probe(customPath)
             }
-            val key = if (binary.bundled) "settings.binary.test.ok.bundled" else "settings.binary.test.ok.custom"
-            CfcBundle.message(key, binary.version.version) to true
         } catch (e: CfcBinaryException) {
-            Presentation.binaryProblem(e.problem) to false
+            result.text = Presentation.binaryProblem(e.problem)
+            result.foreground = UIUtil.getErrorForeground()
+            return null
         }
-        result.text = text
-        result.foreground = if (ok) UIUtil.getLabelSuccessForeground() else UIUtil.getErrorForeground()
+        val key = if (binary.bundled) "settings.binary.test.ok.bundled" else "settings.binary.test.ok.custom"
+        result.text = CfcBundle.message(key, binary.version.version)
+        result.foreground = UIUtil.getLabelSuccessForeground()
+        return binary.capabilities
+    }
+
+    /** The settings that need an ability of cfc are there for a cfc that has it: the budget of tokens is. */
+    private fun show(capabilities: CfcCapabilities) {
+        tokenBudgetKept.set(capabilities.tokenBudget)
     }
 }

@@ -12,10 +12,12 @@ import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.WarningKind
+import io.github.srcdbgr.cfc.context.TokenText
 import org.jetbrains.annotations.Nls
 import java.io.File
 import java.text.DecimalFormat
@@ -50,6 +52,13 @@ object Presentation {
     @NlsSafe
     fun count(number: Long): String = NumberFormat.getIntegerInstance().format(number)
 
+    /**
+     * A number of tokens that somebody chose (a budget), as it is typed in the settings where that
+     * is shorter: `100k`, `1M`, and `99,500` for what is no round number.
+     */
+    @NlsSafe
+    fun tokens(number: Long): String = TokenText.format(number).takeIf { it.last().isLetter() } ?: count(number)
+
     /** A thing said twice: in a word or two, for a list or a narrow column, and in full, for a tooltip. */
     private class Words(@Nls val short: String, @Nls val long: String)
 
@@ -72,6 +81,8 @@ object Presentation {
         SkipReason.SPECIAL_FILE -> Words(CfcBundle.message("skip.short.special.file"), CfcBundle.message("skip.special.file"))
         SkipReason.VCS_METADATA -> Words(CfcBundle.message("skip.short.vcs.metadata"), CfcBundle.message("skip.vcs.metadata"))
         SkipReason.IGNORED -> Words(CfcBundle.message("skip.short.ignored"), CfcBundle.message("skip.ignored"))
+        SkipReason.OVER_BUDGET -> Words(CfcBundle.message("skip.short.over.budget"), CfcBundle.message("skip.over.budget"))
+        SkipReason.DELETED -> Words(CfcBundle.message("skip.short.deleted"), CfcBundle.message("skip.deleted"))
         SkipReason.OTHER -> Words(skipped.wireReason, skipped.wireReason)
     }
 
@@ -149,6 +160,18 @@ object Presentation {
 
     private const val ELLIPSIS = "…"
 
+    /**
+     * What a document of the changed files is of: the root, by its name, and since when.
+     *
+     * @param root the root of the run, as cfc names it
+     * @param maxLength as long as the name of the root and the revision each get
+     */
+    @Nls
+    fun changesOf(root: String, changes: ChangedFiles, maxLength: Int): String {
+        val name = brief(fileName(root), maxLength)
+        return changes.since?.let { CfcBundle.message("changes.of.since", name, brief(it, maxLength)) } ?: CfcBundle.message("changes.of", name)
+    }
+
     /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
     @Nls
     fun warning(warning: CfcWarning): String = when (warning.kind) {
@@ -164,6 +187,9 @@ object Presentation {
         is CfcFailedException -> when (failure.error.kind) {
             CfcErrorKind.INVALID_PATTERN -> CfcBundle.message("failure.title.invalid.pattern")
             CfcErrorKind.OUTPUT_TOO_LARGE -> CfcBundle.message("failure.title.too.large")
+            CfcErrorKind.TOKEN_BUDGET_TOO_SMALL -> CfcBundle.message("failure.title.token.budget")
+            CfcErrorKind.INVALID_REVISION -> CfcBundle.message("failure.title.revision")
+            CfcErrorKind.GIT -> CfcBundle.message("failure.title.git")
             CfcErrorKind.WRITE -> CfcBundle.message("failure.title.write")
             CfcErrorKind.IO, CfcErrorKind.INVALID_UTF8 -> CfcBundle.message("failure.title.read")
             CfcErrorKind.OUTSIDE_PROJECT, CfcErrorKind.NOT_A_FILE, CfcErrorKind.VCS_METADATA -> CfcBundle.message("failure.title.selection")
@@ -180,6 +206,13 @@ object Presentation {
         is CfcFailedException -> when (failure.error.kind) {
             CfcErrorKind.OUTPUT_TOO_LARGE ->
                 failure.error.limit?.let { CfcBundle.message("failure.too.large.limit", size(it)) } ?: failure.error.message
+            CfcErrorKind.TOKEN_BUDGET_TOO_SMALL -> with(failure.error) {
+                if (tokenBudget != null && tokensNeeded != null) {
+                    CfcBundle.message("failure.token.budget", count(tokensNeeded), tokens(tokenBudget))
+                } else {
+                    message
+                }
+            }
             // A usage error is the plugin's own doing, not the user's: say so and show what cfc said.
             CfcErrorKind.USAGE -> CfcBundle.message("failure.usage", failure.error.message)
             else -> failure.error.message

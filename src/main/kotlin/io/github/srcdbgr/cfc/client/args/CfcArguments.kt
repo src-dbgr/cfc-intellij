@@ -56,6 +56,12 @@ object CfcArguments {
         }
         // `--tree` and `--no-tree` exclude each other; the default scope (the project) is not written.
         if (options.treeOfSelection && options.filters.includeTree) arguments += "--tree=selection"
+        options.changed?.let { changed ->
+            arguments += "--changed"
+            changed.since?.let { arguments += "--since=$it" }
+            if (changed.diff) arguments += "--diff"
+        }
+        options.tokenBudget?.let { arguments += "--token-budget=$it" }
         if (options.files != null) {
             arguments += "--files-from=-"
             arguments += "--null"

@@ -1,11 +1,17 @@
 package io.github.srcdbgr.cfc.platform
 
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
@@ -13,13 +19,20 @@ import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.components.JBTextField
+import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.Skipped
+import io.github.srcdbgr.cfc.client.model.ConcatResult
+import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
@@ -32,10 +45,15 @@ import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
+import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
+import io.github.srcdbgr.cfc.testing.Fixtures
+import io.github.srcdbgr.cfc.testing.Git
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -43,6 +61,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 
 /**
  * The operations of the plugin from end to end inside the IDE: a selection of virtual files, the
@@ -254,6 +274,335 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         // And when it is done, the next one has its turn.
         copy(selection("README.md"))
         assertEquals("LLM context copied", notifications.last().title)
+    }
+
+    // --- the changed files -----------------------------------------------------------------------
+
+    /** A repository of git's own making, with one commit: what cfc asks git about. */
+    private fun committed(prefix: String): SampleProject {
+        assumeTrue("the cfc under test cannot tell changed files", capabilities().changed)
+        Git.assumeInstalled()
+        return SampleProject(temporaryDirectory(prefix)).also { Git.commitAll(it.root) }
+    }
+
+    private fun capabilities() = await { CfcService.getInstance().client.capabilities() }
+
+    private fun changesAt(project: SampleProject, relativePath: String, changes: ChangedFiles = ChangedFiles()) =
+        ContextSpec(ContextSource.Selection(listOf(virtualFile(project.root.resolve(relativePath)))), CfcFilters(), changes = changes)
+
+    fun `test copying the changed files copies what has changed in the repository of the file it was asked at, not that file`() {
+        val repository = committed("cfc-changed")
+        repository.write("src/main.rs", "fn main() { println!(\"changed\"); }\n")
+        repository.write("docs/new.md", "# New\n")
+
+        copy(changesAt(repository, "README.md"))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("println!(\"changed\")"))
+        assertTrue(document, document.contains("# New"))
+        assertFalse("the file the action was called at has not changed", document.contains("# Sample"))
+        assertFalse(document, document.contains("diff --git"))
+        // What was copied is not what was selected, so the notification says what it was: of which root, since when.
+        val notification = notifications.single()
+        assertEquals("Changed files copied", notification.title)
+        assertTrue(notification.content, notification.content.startsWith("Changes in ${Presentation.brief(repository.root.fileName.toString(), 28)} since the last commit<br>2 files · "))
+    }
+
+    fun `test the notification of the changes since a branch names the branch`() {
+        val repository = committed("cfc-changed")
+        repository.write("docs/new.md", "# New\n")
+
+        copy(changesAt(repository, "README.md", ChangedFiles(since = "main")))
+
+        assertTrue(notifications.single().content, notifications.single().content.contains(" since main<br>1 file · "))
+    }
+
+    fun `test the changed files are copied with their diff where that is asked for, and a deleted file is named`() {
+        val repository = committed("cfc-changed")
+        repository.write("src/main.rs", "fn main() { println!(\"changed\"); }\n")
+        Files.delete(repository.root.resolve("docs/guide.md"))
+
+        copy(changesAt(repository, "src", ChangedFiles(diff = true)))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("+fn main() { println!(\"changed\"); }"))
+        assertTrue(document, document.contains("-# Guide"))
+        // A deleted file was not skipped: there was nothing to embed. It is named as what it is.
+        assertTrue(notifications.single().content, notifications.single().content.endsWith("<br>Deleted 1: guide.md"))
+        assertFalse(notifications.single().content, notifications.single().content.contains("Skipped"))
+    }
+
+    fun `test where nothing has changed the clipboard is left alone, and the notification says since when`() {
+        val repository = committed("cfc-changed")
+
+        copy(changesAt(repository, "README.md"))
+        copy(changesAt(repository, "README.md", ChangedFiles(since = "main")))
+
+        assertEquals(BEFORE, clipboard())
+        assertEquals(listOf("No changed files", "No changed files"), notifications.map { it.title })
+        assertEquals(listOf("Nothing here differs from the last commit.", "Nothing here has changed since main."), notifications.map { it.content })
+        assertTrue(notifications.all { it.type == NotificationType.WARNING })
+    }
+
+    fun `test a branch that is none, and a folder in no repository, are told as what they are`() {
+        val repository = committed("cfc-changed")
+        val plain = SampleProject(temporaryDirectory("cfc-plain"))
+
+        copy(changesAt(repository, "README.md", ChangedFiles(since = "no-such-branch")))
+        copy(changesAt(plain, "README.md"))
+
+        assertEquals(BEFORE, clipboard())
+        assertEquals(listOf("No such branch, tag or commit", "Git cannot tell what changed"), notifications.map { it.title })
+        assertTrue(notifications[0].content, notifications[0].content.contains("no-such-branch"))
+        assertTrue(notifications.all { it.type == NotificationType.ERROR })
+    }
+
+    fun `test the numbers of a notification are those of all files, also where the result holds the names of a few`() {
+        fun skipped(name: String, reason: SkipReason) =
+            FileEntry("/p/$name", name, shown("p/$name"), null, inDocument = false, Skipped(reason, reason.wireName!!))
+        // A run whose result holds two of its files: 900 deleted ones, 50 that a budget left out, 3 skipped otherwise.
+        val result = ConcatResult(
+            root = "/p", format = "plain", output = null, bytes = 10, tokens = null, embeddedCount = 4, skippedCount = 953,
+            files = listOf(skipped("old.md", SkipReason.DELETED), skipped("logo.png", SkipReason.BINARY)),
+            warnings = emptyList(), document = null, tokenBudget = 100_000, overBudgetCount = 50, deletedCount = 900,
+        )
+
+        CfcNotifier(project, project.getService(UserPrompts::class.java)).copied(result, ChangedFiles())
+
+        val lines = notifications.single().content.split("<br>")
+        assertEquals("50 files left out to fit 100k tokens", lines[2])
+        assertEquals("Deleted 900: old.md, +899 more", lines[3])
+        // What a budget left out and what was deleted are not skipped a second time.
+        assertEquals("Skipped 3: logo.png (binary), +2 more", lines[4])
+    }
+
+    // --- a budget of tokens ----------------------------------------------------------------------
+
+    private fun withBudget(tokens: Long) {
+        assumeTrue("the cfc under test keeps no budget of tokens", capabilities().tokenBudget)
+        CfcSettings.getInstance().tokenBudget = tokens
+        sample.write("large.txt", "one word after another ".repeat(2000))
+    }
+
+    fun `test with a budget a copy holds the files that fit, and says how many were left out`() {
+        withBudget(400)
+
+        copy(selection(""))
+
+        val document = clipboard()
+        assertTrue(document, document.contains("fn main() {}"))
+        assertFalse(document.contains("one word after another"))
+        val lines = notifications.single().content.split("<br>")
+        assertEquals("1 file left out to fit 400 tokens", lines[1])
+        // What was skipped for another reason is still named, and counted apart.
+        assertEquals("Skipped 1: logo.png (binary)", lines[2])
+        // Which file it was, the preview of the tool window lists: the notification leads there.
+        assertEquals(listOf("Narrow in LLM Context"), notifications.single().actions.map { it.templateText })
+    }
+
+    fun `test the budget holds for a save and for the tool window, which lists what was left out`() {
+        withBudget(400)
+        val output = temporaryDirectory("cfc-out").resolve("context.txt")
+        val spec = ContextSpec(ContextSource.Directory(sample.root), CfcFilters(), fromToolWindow = true)
+
+        await { service.saveToFile(spec, output).join() }
+        val plan = checkNotNull(await { service.preview(spec) })
+        val measured = checkNotNull(await { service.measure(spec) })
+
+        assertFalse(Files.readString(output).contains("one word after another"))
+        assertTrue(notifications.single().content, notifications.single().content.contains("<br>1 file left out to fit 400 tokens"))
+        listOf(plan.files, measured.files).forEach { files ->
+            assertEquals(listOf("large.txt"), files.filter { it.skipped?.reason == SkipReason.OVER_BUDGET }.map { it.relativePath })
+        }
+        assertEquals(400L, plan.tokenBudget)
+        assertTrue(measured.tokens!!.count <= 400)
+    }
+
+    fun `test a budget the document does not fit without a file is told in numbers, with the way to the settings`() {
+        withBudget(5)
+
+        copy(selection(""))
+
+        assertEquals(BEFORE, clipboard())
+        val notification = notifications.single()
+        assertEquals("The token budget is too small", notification.title)
+        assertTrue(notification.content, Regex("The document takes \\d+ tokens before its first file .*; the budget is 5\\. .*").matches(notification.content))
+        assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
+    }
+
+    fun `test where not one file fits the budget nothing is copied, and the budget is named`() {
+        withBudget(200)
+
+        copy(selection("large.txt", filters = CfcFilters(includeTree = false)))
+
+        assertEquals(BEFORE, clipboard())
+        val notification = notifications.single()
+        assertEquals("No file fits the token budget", notification.title)
+        assertEquals("Not one file fits into 200 tokens.", notification.content)
+        assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
+    }
+
+    fun `test without a budget nothing is left out and nothing is said of one`() {
+        sample.write("large.txt", "one word after another ".repeat(2000))
+
+        copy(selection(""))
+
+        assertTrue(clipboard().contains("one word after another"))
+        assertFalse(notifications.single().content, notifications.single().content.contains("left out"))
+        assertEquals(emptyList<String>(), notifications.single().actions.map { it.templateText })
+    }
+
+    // --- a cfc of the user's own that is older than 0.8.0 ----------------------------------------
+
+    /**
+     * A cfc that says of itself what one before 0.8.0 says (no `changed`, no `token_budget`) and
+     * is the cfc under test for everything else: a script, so on Unix only.
+     */
+    private fun olderCfc(): Path {
+        assumeFalse("a script stands in for the older cfc", SystemInfo.isWindows)
+        val script = temporaryDirectory("cfc-older").resolve("cfc")
+        val version = Fixtures.text("changes-version.json").replace(",\"changed\",\"token_budget\"", "")
+        Files.writeString(script, "#!/bin/sh\nif [ \"$1\" = version ]; then cat <<'END'\n$version\nEND\nelse exec '${TestCfc.executable()}' \"$@\"; fi\n")
+        check(script.toFile().setExecutable(true))
+        CfcSettings.getInstance().customBinaryPath = script.toString()
+        return script
+    }
+
+    private fun changedActions() = listOf("io.github.srcdbgr.cfc.CopyChangedAsLlmContext", "io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext")
+        .map { ActionManager.getInstance().getAction(it) }
+
+    /** As the IDE asks an action that updates off the UI thread: in a read action. */
+    private fun presentation(action: AnAction, file: VirtualFile?) = ApplicationManager.getApplication().runReadAction<com.intellij.openapi.actionSystem.Presentation> {
+        val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.VIRTUAL_FILE, file).build()
+        TestActionEvent.createTestEvent(action, context).also(action::update).presentation
+    }
+
+    fun `test the actions on the changed files are there in a project, with or without a selection, for local files`() {
+        capabilities() // known from here on
+        val local = virtualFile(sample.root.resolve("README.md"))
+
+        changedActions().forEach { action ->
+            assertTrue(presentation(action, local).isEnabledAndVisible)
+            assertTrue("nothing selected: the project", presentation(action, null).isEnabledAndVisible)
+            assertFalse(presentation(action, LightVirtualFile("scratch.txt", "not on disk")).isVisible)
+            assertEquals(ActionUpdateThread.BGT, action.actionUpdateThread)
+            assertTrue(action.isDumbAware)
+        }
+    }
+
+    fun `test with a cfc that cannot tell changed files the actions stay, and say why when they are called`() {
+        olderCfc()
+        val local = virtualFile(sample.root.resolve("README.md"))
+        // Until the executable has answered nothing is known of it: a call goes on, and the run says it.
+        assertTrue(service.changesAvailable())
+        assertTrue(notifications.isEmpty())
+        capabilities()
+
+        changedActions().forEach { assertTrue("greyed out, an entry explains nothing", presentation(it, local).isEnabledAndVisible) }
+        // Called, the action says so before it asks for anything (a branch, for one).
+        assertFalse(service.changesAvailable())
+
+        val notification = notifications.single()
+        assertEquals("Changed files need a newer cfc", notification.title)
+        assertEquals("The cfc in use cannot tell them: that takes cfc 0.8.0.", notification.content)
+        assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
+    }
+
+    // --- a project that is not trusted: git, and with it the filters of the repository, is not run ---
+
+    private fun untrusted() {
+        TrustedProjects.setProjectTrusted(project, false)
+        Disposer.register(testRootDisposable) { TrustedProjects.setProjectTrusted(project, true) }
+        assumeFalse("the IDE under test takes every project for trusted", TrustedProjects.isProjectTrusted(project))
+    }
+
+    fun `test in a project that is not trusted the actions on the changed files are disabled and say why`() {
+        untrusted()
+        val local = virtualFile(sample.root.resolve("README.md"))
+
+        changedActions().forEach { action ->
+            val presentation = presentation(action, local)
+
+            assertTrue(presentation.isVisible)
+            assertFalse(presentation.isEnabled)
+            assertEquals("Not available in a project that is not trusted: git would run the filters its repository configures", presentation.description)
+        }
+        // The actions that start nothing but cfc are as they are everywhere.
+        val copy = ActionManager.getInstance().getAction("io.github.srcdbgr.cfc.CopyAsLlmContext")
+        assertTrue(ApplicationManager.getApplication().runReadAction<Boolean> {
+            val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.VIRTUAL_FILE_ARRAY, arrayOf(local)).build()
+            TestActionEvent.createTestEvent(copy, context).also(copy::update).presentation.isEnabledAndVisible
+        })
+    }
+
+    fun `test in a project that is not trusted no run asks git, whoever asks for it, and the user is told why`() {
+        val repository = committed("cfc-changed")
+        repository.write("src/main.rs", "fn main() { println!(\"changed\"); }\n")
+        // A filter of the repository: were git run on the changes, it would leave its mark.
+        val mark = temporaryDirectory("cfc-mark").resolve("the-filter-ran")
+        assumeFalse("the filter is a shell script", SystemInfo.isWindows)
+        Git.run(repository.root, "config", "filter.mark.clean", "sh -c 'touch \"${mark}\"; cat'")
+        repository.write(".gitattributes", "*.rs filter=mark\n")
+        // Trusted, the run has git run the filter: that is what the trust is asked for.
+        copy(changesAt(repository, "README.md"))
+        assertTrue("the filter of the repository did not run; the test proves nothing", Files.exists(mark))
+        Files.delete(mark)
+        notifications.clear()
+        CopyPasteManager.getInstance().setContents(StringSelection(BEFORE))
+        untrusted()
+
+        assertFalse(service.changesAvailable())
+        copy(changesAt(repository, "README.md"))
+
+        assertEquals(BEFORE, clipboard())
+        assertFalse("git was run", Files.exists(mark))
+        assertEquals(listOf("This project is not trusted", "This project is not trusted"), notifications.map { it.title })
+        assertEquals("Git would run the filters of its repository. Trust it first.", notifications.first().content)
+        // A document of a selection needs no git, and is made as ever.
+        copy(changesAt(repository, "README.md").copy(changes = null))
+        assertTrue(clipboard().contains("# Sample"))
+    }
+
+    fun `test a run of the changed files with a cfc that cannot tell them is not made, and says why`() {
+        olderCfc()
+
+        copy(changesAt(sample, "README.md"))
+
+        assertEquals(BEFORE, clipboard())
+        val notification = notifications.single()
+        assertEquals("Changed files need a newer cfc", notification.title)
+        assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
+    }
+
+    fun `test with a cfc that keeps no budget the budget of the settings is not applied, and its field is disabled`() {
+        olderCfc()
+        CfcSettings.getInstance().tokenBudget = 400
+        sample.write("large.txt", "one word after another ".repeat(2000))
+
+        copy(selection(""))
+
+        assertTrue("the run was made without a budget, not refused by cfc", clipboard().contains("one word after another"))
+        assertEquals("LLM context copied", notifications.single().title)
+        val page = CfcConfigurable()
+        try {
+            val component = await { withContext(Dispatchers.EDT) { checkNotNull(page.createComponent()).also { page.reset() } } }
+            val budget = UIUtil.findComponentsOfType(component, JBTextField::class.java).single { it.text == "400" }
+            assertFalse(budget.isEnabled)
+        } finally {
+            await { withContext(Dispatchers.EDT) { page.disposeUIResources() } }
+        }
+    }
+
+    fun `test with the cfc under test the field of the budget is enabled`() {
+        assumeTrue(capabilities().tokenBudget)
+        CfcSettings.getInstance().tokenBudget = 400
+        val page = CfcConfigurable()
+        try {
+            val component = await { withContext(Dispatchers.EDT) { checkNotNull(page.createComponent()).also { page.reset() } } }
+            assertTrue(UIUtil.findComponentsOfType(component, JBTextField::class.java).single { it.text == "400" }.isEnabled)
+        } finally {
+            await { withContext(Dispatchers.EDT) { page.disposeUIResources() } }
+        }
     }
 
     // --- save ------------------------------------------------------------------------------------

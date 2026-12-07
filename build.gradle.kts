@@ -5,6 +5,7 @@ import cfcbuild.GenerateCfcBundleManifest
 import cfcbuild.ReleaseRules
 import cfcbuild.VerifyCfcLicenses
 import org.jetbrains.changelog.Changelog
+import org.jetbrains.changelog.ChangelogSectionUrlBuilder
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
@@ -116,6 +117,11 @@ tasks.named("check") {
 changelog {
     groups.empty()
     repositoryUrl = "https://github.com/src-dbgr/cfc-intellij"
+    // patchChangelog writes the links at the foot of CHANGELOG.md anew. By default every one of them names
+    // a tag; 0.1.0 has none and gets none (ReleaseRules.UNTAGGED_RELEASES), so its commit stands in for it.
+    sectionUrlBuilder = ChangelogSectionUrlBuilder { repositoryUrl, currentVersion, previousVersion, isUnreleased ->
+        ReleaseRules.changelogLink(repositoryUrl, currentVersion, previousVersion, isUnreleased)
+    }
 }
 
 intellijPlatform {

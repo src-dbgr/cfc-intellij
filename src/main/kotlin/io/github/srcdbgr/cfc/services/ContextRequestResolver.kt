@@ -24,12 +24,16 @@ sealed interface RequestResolution {
 
     /** The selection belongs to several roots; see [ScopeResolution.SeveralRoots]. */
     data class SeveralRoots(val roots: List<Path>) : RequestResolution
+
+    /** The changed files were asked for, and the cfc in use cannot tell them ([CfcCapabilities.changed]). */
+    data object ChangesUnsupported : RequestResolution
 }
 
 /**
  * Turns what the user asks for into a request for the generator: the virtual files become paths
  * (in a read action), the root is chosen for the cfc in use (which looks for the repository on
- * disk, off the UI thread), and the patterns of the settings that are always ignored are added.
+ * disk, off the UI thread), and what the settings say of every run is added: the patterns that are
+ * always ignored, and the budget of tokens, for a cfc that keeps one.
  */
 class ContextRequestResolver(
     private val project: Project,
@@ -47,6 +51,7 @@ class ContextRequestResolver(
         // and how the request is run on the rest of what it can do.
         val capabilities = capabilities()
         val ignoreFilesAbove = capabilities.ignoreFilesAbove
+        if (spec.changes != null && !capabilities.changed) return RequestResolution.ChangesUnsupported
         val resolution = when (val source = spec.source) {
             is ContextSource.Directory ->
                 withContext(Dispatchers.IO) { ScopeResolution.Resolved(scopes.ofDirectory(source.directory, ignoreFilesAbove)) }
@@ -55,14 +60,28 @@ class ContextRequestResolver(
                     val contentRoots = ProjectRootManager.getInstance(project).contentRoots.mapNotNull(LocalFiles::pathOf)
                     source.files.mapNotNull(::selectedItem) to ProjectPlaces(ProjectDirectory.of(project), contentRoots)
                 }
-                withContext(Dispatchers.IO) { scopes.ofSelection(items, places, ignoreFilesAbove) }
+                withContext(Dispatchers.IO) {
+                    if (spec.changes != null) scopes.ofRootOf(items, places, ignoreFilesAbove) else scopes.ofSelection(items, places, ignoreFilesAbove)
+                }
             }
         }
         return when (resolution) {
             ScopeResolution.Empty -> RequestResolution.NothingSelected
             is ScopeResolution.SeveralRoots -> RequestResolution.SeveralRoots(resolution.roots)
-            is ScopeResolution.Resolved ->
-                RequestResolution.Resolved(ContextRequest(resolution.scope, spec.filters, CfcSettings.getInstance().alwaysIgnore, capabilities))
+            is ScopeResolution.Resolved -> {
+                val settings = CfcSettings.getInstance()
+                RequestResolution.Resolved(
+                    ContextRequest(
+                        resolution.scope,
+                        spec.filters,
+                        settings.alwaysIgnore,
+                        capabilities,
+                        changed = spec.changes,
+                        // A cfc that keeps no budget is not asked to: the setting then waits for one that does.
+                        tokenBudget = settings.tokenBudget.takeIf { capabilities.tokenBudget },
+                    ),
+                )
+            }
         }
     }
 

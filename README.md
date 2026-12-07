@@ -29,8 +29,45 @@ Select any files and folders, then:
   replaced by a complete document. The dialog opens in your home directory, outside the project: a
   document that is saved into the project would be embedded by the next run.
 
+- **Copy Changed Files as LLM Context** copies what you have changed: the files that differ from
+  the last commit, staged or not, and the new files git does not ignore. It does not act on the
+  selection but on the whole of what the selection belongs to (the project, or the repository in
+  it; see [Where a document is taken from](#where-a-document-is-taken-from)), so it is the same
+  wherever you call it, and it is in the context menu of the editor as well. The document lists
+  the changes (added, modified, renamed, deleted, untracked) before the files as they are now;
+  with **Show the diff when copying changed files** in the settings it also holds the unified
+  diff. A deleted file is named and has no content.
+- **Copy Changes Since… as LLM Context** asks for a branch, a tag or a commit, and
+  copies what the work has changed since it left that revision (as `git diff main...` tells it),
+  with what is not committed yet on top: what a review of the branch looks at. The dialog suggests
+  the default branch of the repository (the one `origin/HEAD` names, else `main` or `master`).
+
+The two need git on the `PATH` (2.30 or newer) and a `cfc` that can tell changed files (0.8.0 or
+newer; the bundled `cfc` is new enough). With an older `cfc` of your own they say so when they
+are called, and lead to the settings. They have no shortcut of their own; give them one under
+Settings | Keymap. The notification names what was copied ("Changes in backend since main") and
+lists deleted files apart from skipped ones. The directory tree of such a document shows the
+changed files and the folders that lead to them, not the project.
+
+**These two actions run git, and git runs the filters of the repository.** To tell what has
+changed, `cfc` starts `git`, which runs the clean and process filters the repository configures
+(`filter.<name>.clean`, `.process`; git-lfs is one), as every `git status` in that repository
+does. So the actions are disabled in a project you have not trusted (the IDE's safe mode), and
+say why. No other action of the plugin starts git.
+
 Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
 and which files were skipped, and why (binary, too large, unreadable).
+
+With a **token budget** in the settings (say `100k`) a document never has more tokens than that:
+`cfc` takes the files that fit, the ones that introduce the project first (its README, its
+manifests), then those nearest to the root and the smaller ones, and files a tool has written
+(lock files, minified code, generated code) last. The notification says how many files were left
+out ("12 files left out to fit 100k tokens") and offers **Narrow in LLM Context**; a **Preview**
+there lists every file with its status (`skipped: over budget`). The directory tree of a document
+with a budget shows the files of the document only, not the project: a tree of the project would
+take its tokens from the files. If the header, the tree and (for
+the changed files) the list of changes and the diff alone take more than the budget, nothing is
+copied and the notification says how many tokens they take.
 
 A document larger than the configured maximum (8 MiB by default) is not copied to the clipboard.
 The notification says about how large it would be and offers **Save to File Instead…** (a file
@@ -70,6 +107,16 @@ so it is not shared with the team).
   for its version.
 - **Defaults:** the format, the largest clipboard document, whether `.gitignore` is respected,
   whether the directory tree is included, and patterns that are always ignored.
+- **Token budget:** the most tokens a document may have, as in `100k` or `1M` (thousands and
+  millions); empty for no budget. It holds for every document: Copy and Save of the context menu
+  and of the tool window, Preview and Count Tokens. (With a budget a preview reads the files, as
+  only that tells which fit; it then says the exact size and token count. Count Tokens counts
+  the document Copy would give, so its number is within the budget, and the summary says so and
+  how many files were left out.) The field is disabled
+  while the `cfc` in use keeps no budget (one of your own from before 0.8.0); what was typed is
+  kept for a `cfc` that does.
+- **Show the diff when copying changed files:** off by default; the document then holds the
+  changed files as they are now and the list of what became of each.
 
 The context menu actions run with these defaults and without filters: what is selected is what is
 embedded. A project whose tool window was never used starts from them as well.
@@ -225,7 +272,9 @@ What the plugin asks of `cfc` follows from what the `cfc` in use says it can do
 (`features` of `cfc version --json`), not from its version: a newer `cfc`, bundled or your own, is
 used to its abilities, and an older one through fallbacks. Two abilities matter beyond those the
 plugin requires: `directories_in_files` (selected folders are handed to `cfc` as they are, in one
-run) and `tree_selection` (a selection gets its own tree). The tests run against either kind:
+run) and `tree_selection` (a selection gets its own tree). Two have no fallback, as the plugin
+does not do the work of `cfc`: without `changed` the actions on the changed files say that they
+need a newer `cfc`, and without `token_budget` no budget is applied. The tests run against either kind:
 `CFC_TEST_BINARY` set to a `cfc` built from its repository runs the branches the bundled one
 does not reach.
 

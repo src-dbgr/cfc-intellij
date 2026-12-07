@@ -9,8 +9,12 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.TokenCount
+import io.github.srcdbgr.cfc.client.model.PlanResult
+import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
+import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
@@ -23,8 +27,10 @@ import io.github.srcdbgr.cfc.toolwindow.ContextForm
 import io.github.srcdbgr.cfc.toolwindow.FileTable
 import io.github.srcdbgr.cfc.toolwindow.FormSections
 import io.github.srcdbgr.cfc.toolwindow.LlmContextPanel
+import io.github.srcdbgr.cfc.ui.RevisionValidator
 import java.nio.file.Path
 import javax.swing.JButton
+import javax.swing.JCheckBox
 import javax.swing.JLabel
 import javax.swing.JTable
 
@@ -244,5 +250,101 @@ class UserInterfaceTest : BasePlatformTestCase() {
             ToolWindowSettings(ScopeMode.GIVEN_FILES, somewhere, CfcFilters(extensions = listOf("kt", "typed and not applied"), includeTree = false)),
             form.read(),
         )
+    }
+    // --- the budget of tokens, the changed files ---------------------------------------------------
+
+    fun `test the settings page takes a budget of tokens as it is typed, an empty one as none, and refuses what is none`() {
+        CfcSettings.getInstance().tokenBudget = 100_000
+        val page = CfcConfigurable()
+        try {
+            val component = checkNotNull(page.createComponent())
+            page.reset()
+            val budget = UIUtil.findComponentsOfType(component, JBTextField::class.java).single { it.text == "100k" }
+
+            budget.text = "2M"
+            assertTrue(page.isModified)
+            page.apply()
+            assertEquals(2_000_000L, CfcSettings.getInstance().tokenBudget)
+
+            budget.text = "plenty"
+            assertThrows(ConfigurationException::class.java) { page.apply() }
+            assertEquals("nothing was applied", 2_000_000L, CfcSettings.getInstance().tokenBudget)
+
+            budget.text = ""
+            page.apply()
+            assertNull(CfcSettings.getInstance().tokenBudget)
+        } finally {
+            page.disposeUIResources()
+        }
+    }
+
+    fun `test the settings page says whether the changed files are copied with their diff`() {
+        val page = CfcConfigurable()
+        try {
+            val component = checkNotNull(page.createComponent())
+            page.reset()
+            val diff = UIUtil.findComponentsOfType(component, JCheckBox::class.java).single { it.text == "Show the diff when copying changed files" }
+            assertFalse(diff.isSelected)
+
+            diff.isSelected = true
+            page.apply()
+
+            assertTrue(CfcSettings.getInstance().changesWithDiff)
+        } finally {
+            page.disposeUIResources()
+        }
+    }
+
+    fun `test a file that did not fit the budget, and a deleted one, say so in the table`() {
+        val table = FileTable()
+        table.show(
+            listOf(
+                FileEntry("/p/big.sql", "big.sql", shown("p/big.sql"), 3L * 1024 * 1024, inDocument = false, Skipped(SkipReason.OVER_BUDGET, "over_budget")),
+                FileEntry("/p/old.md", "old.md", shown("p/old.md"), null, inDocument = false, Skipped(SkipReason.DELETED, "deleted")),
+            ),
+        )
+        val view = table.component
+        fun cell(row: Int, column: Int) = view.prepareRenderer(view.getCellRenderer(row, column), row, column) as JLabel
+
+        assertEquals(listOf("skipped: over budget", "skipped: deleted"), (0..1).map { cell(it, 1).text })
+        assertEquals("Skipped: over the token budget", cell(0, 1).toolTipText)
+    }
+
+    fun `test a revision is some text that cannot be read as an option`() {
+        listOf("main", "origin/main", "v1.2.0", "HEAD~3", " main ").forEach { assertNull(it, RevisionValidator.getErrorText(it)) }
+        listOf("", "   ", "-x", " --output=file").forEach { text ->
+            assertEquals(text, "Name a branch, a tag or a commit", RevisionValidator.getErrorText(text))
+            assertFalse(RevisionValidator.canClose(text))
+        }
+    }
+
+    fun `test a budget is said as it is typed where that is shorter, and as a number where it is not`() {
+        assertEquals("100k", Presentation.tokens(100_000))
+        assertEquals("1M", Presentation.tokens(1_000_000))
+        assertEquals(Presentation.count(99_500), Presentation.tokens(99_500))
+        assertEquals("150", Presentation.tokens(150))
+    }
+
+    fun `test the summary of a run with a budget begins with the budget, and says all of it in its tooltip`() {
+        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
+        val window = LlmContextPanel(project, disposable)
+        fun summary() = UIUtil.findComponentsOfType(window.component, JLabel::class.java).single { it.toolTipText != null && it !is javax.swing.table.TableCellRenderer }
+        val counted = ConcatResult(
+            root = "/p", format = "plain", output = null, bytes = 2048, tokens = TokenCount("cl100k_base", 512), embeddedCount = 2, skippedCount = 1,
+            files = emptyList(), warnings = emptyList(), document = null, tokenBudget = 5000, overBudgetCount = 1,
+        )
+
+        window.show(counted)
+        // A narrow tool window cuts the line off at its end: what must not be missed is at its beginning.
+        assertEquals("Counted within the budget of 5k; 1 file left out · 512 tokens (cl100k_base) · 2 KiB · 2 embedded, 1 skipped (first 0 listed)", summary().text)
+        assertEquals(summary().text, summary().toolTipText)
+
+        window.show(PlanResult("/p", "plain", estimatedBytes = 2048, totalBytes = 1024, selectedCount = 2, leftOutCount = 0, files = emptyList(), tokenBudget = 5000))
+        assertTrue(summary().text, summary().text.startsWith("Within the budget of 5k; all files fit · 2 files (1 KiB), 0 left out"))
+
+        // Without a budget nothing is said of one.
+        window.show(counted.copy(tokenBudget = null, overBudgetCount = 0))
+        assertTrue(summary().text, summary().text.startsWith("512 tokens (cl100k_base) · "))
+        Disposer.dispose(disposable)
     }
 }

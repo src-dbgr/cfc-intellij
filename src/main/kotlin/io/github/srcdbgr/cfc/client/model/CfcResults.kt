@@ -15,6 +15,12 @@ enum class SkipReason(val wireName: String?) {
     /** A directory that was named and that the scan does not list: an ignore file or a pattern hides it. It stands for no file. */
     IGNORED("ignored"),
 
+    /** The run had a budget of tokens and the block of the file did not fit into what was left of it. */
+    OVER_BUDGET("over_budget"),
+
+    /** The file has changed by being deleted, in a run of the changed files: there is no content. */
+    DELETED("deleted"),
+
     /** A reason this plugin does not know: cfc may add reasons within a schema version. */
     OTHER(null),
     ;
@@ -34,6 +40,32 @@ data class Skipped(
     val message: String? = null,
 )
 
+/** What became of a file, as git tells it. */
+enum class ChangeKind(val wireName: String?) {
+    ADDED("added"),
+    MODIFIED("modified"),
+    DELETED("deleted"),
+    RENAMED("renamed"),
+    UNTRACKED("untracked"),
+
+    /** A kind this plugin does not know: cfc may add kinds within a schema version. */
+    OTHER(null),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): ChangeKind = entries.firstOrNull { it.wireName == name } ?: OTHER
+    }
+}
+
+/** What became of a file in a run of the changed files. */
+data class FileChange(
+    val kind: ChangeKind,
+    /** The kind as cfc wrote it, also where [kind] is [ChangeKind.OTHER]. */
+    val wireKind: String,
+    /** Only for [ChangeKind.RENAMED]: the path the file had, from the root with `/` between the names. */
+    val from: String? = null,
+)
+
 /** A file that passed the filters, in a plan or in the report of a run. */
 data class FileEntry(
     /** Absolute; `null` if the name is not valid Unicode. */
@@ -47,6 +79,8 @@ data class FileEntry(
     /** Whether the document has a block for the file (with its content, or a marker if [skipped] is set). */
     val inDocument: Boolean,
     val skipped: Skipped?,
+    /** What became of the file; `null` unless the run was one of the changed files. */
+    val change: FileChange? = null,
 )
 
 data class TokenCount(val encoding: String, val count: Long)
@@ -97,6 +131,12 @@ data class ConcatResult(
     val warnings: List<CfcWarning>,
     /** The document; `null` unless it was asked for with [ConcatDestination.InResult]. */
     val document: String?,
+    /** The budget of tokens the document was fitted into; `null` for a run without one. */
+    val tokenBudget: Long? = null,
+    /** How many files were left out because they did not fit the budget: of all files, whatever the [FileFilter] kept. */
+    val overBudgetCount: Int = 0,
+    /** How many of the changed files were deleted and so have no content: of all files, whatever the [FileFilter] kept. */
+    val deletedCount: Int = 0,
 ) {
     /** Those of [files] whose content is not in the document, with their reason. */
     val skippedFiles: List<FileEntry> get() = files.filter { it.skipped != null }
@@ -115,6 +155,12 @@ data class PlanResult(
     val files: List<FileEntry>,
     /** What the run would warn about, as far as a plan can know; empty with a cfc whose plan has no warnings. */
     val warnings: List<CfcWarning> = emptyList(),
+    /** The tokens of the document; `null` unless the plan had a budget, for which it reads the files as the run would. */
+    val tokens: TokenCount? = null,
+    /** The budget of tokens of the plan; `null` without one. */
+    val tokenBudget: Long? = null,
+    /** How many files would be left out because they do not fit the budget: of all files, whatever the [FileFilter] kept. */
+    val overBudgetCount: Int = 0,
 )
 
 /** What a cfc can do, as `cfc version --json` tells. */
@@ -141,6 +187,15 @@ sealed interface ProgressEvent {
         val bytes: Long,
         /** The `skipped.reason` if the document does not hold the content of the file. */
         val skippedReason: String?,
+    ) : ProgressEvent
+
+    /** The files are read and fitted into a budget of tokens, between the scan and the files of the document. */
+    data class Fit(
+        /** How many of the [total] selected files have been offered a place. */
+        val offered: Int,
+        val total: Int,
+        /** How many of them fit so far. */
+        val taken: Int,
     ) : ProgressEvent
 
     data class Warning(val warning: CfcWarning) : ProgressEvent

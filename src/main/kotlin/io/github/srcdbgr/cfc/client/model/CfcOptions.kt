@@ -39,6 +39,20 @@ data class CfcFilters(
 )
 
 /**
+ * The files git tells as changed (`--changed`): what differs from the last commit in the working
+ * tree, staged or not, and the files git has not been told about and does not ignore.
+ */
+data class ChangedFiles(
+    /**
+     * Tell the changes from this revision (a branch, a tag, a commit) instead of the last commit:
+     * from where the history of the working tree left it. `null` is the last commit.
+     */
+    val since: String? = null,
+    /** Show how the files have changed as well, as a unified diff in the document. */
+    val diff: Boolean = false,
+)
+
+/**
  * What a run of cfc is made of: the project, the selection, and the filters and layout. `plan` and
  * `concat` take the same one, so that a plan is the plan of exactly that run.
  */
@@ -58,6 +72,16 @@ data class CfcOptions(
      * that has [CfcCapabilities.treeSelection].
      */
     val treeOfSelection: Boolean = false,
+    /**
+     * Embed only the files that have changed, of those the rest of the options select. `null` is no
+     * such restriction. Only for a cfc that has [CfcCapabilities.changed].
+     */
+    val changed: ChangedFiles? = null,
+    /**
+     * Make the document of the files that fit into this many tokens; `null` is no budget. Only for
+     * a cfc that has [CfcCapabilities.tokenBudget].
+     */
+    val tokenBudget: Long? = null,
 )
 
 /** Where the document of a `concat` goes. */
