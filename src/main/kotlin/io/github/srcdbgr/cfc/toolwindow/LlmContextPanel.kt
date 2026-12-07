@@ -220,7 +220,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
         ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty() +
-            budget(plan.tokenBudget, plan.overBudgetCount) +
+            budget(counted = false, plan.tokenBudget, plan.overBudgetCount) +
             listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings)
         table.show(plan.files)
     }
@@ -239,19 +239,23 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         } else {
             CfcBundle.message("toolwindow.summary.measured", Presentation.size(result.bytes), result.embeddedCount, result.skippedCount)
         }
-        summary.text += budget(result.tokenBudget, result.overBudgetCount) +
+        summary.text += budget(counted = true, result.tokenBudget, result.overBudgetCount) +
             listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings)
         table.show(result.files)
     }
 
     /**
-     * What became of the budget of tokens, if the run had one: how many files it left out. Which
-     * ones, the table says (the status of each is "over budget").
+     * What became of the budget of tokens, if the run had one: that the numbers before it are
+     * those of a document within the budget (what Copy would give), not of everything that is
+     * selected, and how many files were left out for it. Which ones, the table says (the status of
+     * each is "over budget").
+     *
+     * @param counted whether the run counted the tokens of the document (Count Tokens), or planned it (Preview)
      */
-    private fun budget(tokenBudget: Long?, overBudget: Int): String = when {
-        tokenBudget == null -> ""
-        overBudget > 0 -> SEPARATOR + CfcBundle.message("budget.left.out", overBudget, Presentation.tokens(tokenBudget))
-        else -> SEPARATOR + CfcBundle.message("budget.all.fit", Presentation.tokens(tokenBudget))
+    private fun budget(counted: Boolean, tokenBudget: Long?, overBudget: Int): String {
+        if (tokenBudget == null) return ""
+        val key = if (counted) "toolwindow.summary.budget.count" else "toolwindow.summary.budget.plan"
+        return SEPARATOR + CfcBundle.message(key, Presentation.tokens(tokenBudget), overBudget)
     }
 
     /** What the run warns about: why there is nothing, for one. */

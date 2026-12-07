@@ -20,7 +20,6 @@ import io.github.srcdbgr.cfc.settings.CfcSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The composition root of the cfc client: the one place where its parts are put together with what
@@ -48,27 +47,18 @@ class CfcService(private val coroutineScope: CoroutineScope) {
 
     val generator: ContextGenerator = ContextGenerator(client)
 
-    /** The path of the settings [knownCapabilities] last had the executable asked for. */
-    private val asked = AtomicReference<String?>()
-
     /**
      * What the cfc in use can do, as far as that is known without asking it: for whoever cannot
-     * wait for a process (an action that says whether it is enabled). `null` until the executable
-     * has answered once; the first call has it asked in the background, so that a later one knows.
-     * An executable that cannot be used stays unknown: a run says what is wrong with it.
+     * wait for a process. `null` until the executable has answered once (a run, or
+     * [learnCapabilities]); nothing is asked here.
      */
-    fun knownCapabilities(): CfcCapabilities? {
-        binaries.known()?.let { return it.capabilities }
-        val path = CfcSettings.getInstance().customBinaryPath
-        if (asked.getAndSet(path) != path) learnCapabilities()
-        return null
-    }
+    fun knownCapabilities(): CfcCapabilities? = binaries.known()?.capabilities
 
     /**
      * Asks the cfc in use what it can do, off the caller's thread, and tells [then] on a background
      * thread. An executable that cannot be used tells nothing.
      */
-    fun learnCapabilities(then: (CfcCapabilities) -> Unit = {}) {
+    fun learnCapabilities(then: (CfcCapabilities) -> Unit) {
         coroutineScope.launch {
             try {
                 then(client.capabilities())

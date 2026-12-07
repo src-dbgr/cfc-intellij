@@ -13,9 +13,10 @@
         <ul>
             <li><b>Copy as LLM Context</b> (Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z) and <b>Save LLM Context As…</b> for any
                 selection of files and folders in the Project view, or for the file in the editor.</li>
-            <li><b>Copy Changed Files as LLM Context</b>: what you have changed since the last commit, or since
-                your work left a branch, optionally with the diff. For a review, or to have the work at hand
-                explained.</li>
+            <li><b>Copy Changed Files as LLM Context</b> and <b>Copy Changes Since…</b>: what you have changed
+                since the last commit, or since your work left a branch, optionally with the diff. For a review,
+                or to have the work at hand explained. (They ask git, which needs to be installed, and are
+                there in projects you trust.)</li>
             <li>A <b>token budget</b> (say 100k): the document then holds the files that fit, the important
                 ones first, and the plugin tells which were left out.</li>
             <li>The <b>LLM Context</b> tool window: filter by extension, pattern, name and content, preview which

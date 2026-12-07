@@ -82,13 +82,24 @@ class NothingToEmbedException(
  * It knows no IDE: it is given a [CfcClient] and returns results or throws the client's failures.
  */
 class ContextGenerator(private val client: CfcClient) {
-    /** What a run would embed and how large it would be (`cfc plan`). The result lists the first [MAX_LISTED_FILES] files. */
+    /**
+     * What a run would embed and how large it would be (`cfc plan`). The result lists the first [MAX_LISTED_FILES] files.
+     *
+     * Without a budget of tokens that is a scan, for which no file is read (unless a filter
+     * searches their content). With one, cfc reads the files as the run would, since only that
+     * tells which of them fit: the plan then costs what the run costs, and says exactly what the
+     * run will say.
+     */
     suspend fun preview(request: ContextRequest, onProgress: ProgressListener? = null): PlanResult =
         client.plan(resolve(request, onProgress).options, FileFilter.first(MAX_LISTED_FILES), onProgress)
 
-    /** About how large the document would be, in bytes: the estimate of a plan, for which no file is read. */
-    suspend fun estimate(request: ContextRequest): Long =
-        client.plan(resolve(request, null).options, FileFilter { false }).estimatedBytes
+    /**
+     * About how large the document would be, in bytes: the estimate of a plan, for which no file
+     * is read. `null` for a request with a budget of tokens: its plan would read every file a
+     * second time to tell, and that is not worth an estimate.
+     */
+    suspend fun estimate(request: ContextRequest): Long? =
+        if (request.tokenBudget != null) null else client.plan(resolve(request, null).options, FileFilter { false }).estimatedBytes
 
     /** The exact size and token count of the document, which is written nowhere. The result lists the first [MAX_LISTED_FILES] files. */
     suspend fun measure(request: ContextRequest, onProgress: ProgressListener? = null): ConcatResult =
@@ -119,6 +130,11 @@ class ContextGenerator(private val client: CfcClient) {
      * turns out to hold no file is removed again: nothing was there to keep, and the project is
      * not scanned (nor, with a content filter, searched) twice.
      *
+     * With a budget of tokens the question costs more: whether any file fits can only be told by
+     * reading the files, so over an earlier file they are read twice, once by the plan and once
+     * by the run. That is the price of never replacing a document by one that holds no file; it
+     * is paid only where there is a file to keep, and a save to a new file reads them once.
+     *
      * @throws NothingToEmbedException if no file is selected; [file] is then as it was before
      */
     suspend fun save(request: ContextRequest, file: Path, onProgress: ProgressListener? = null): ConcatResult {
@@ -127,7 +143,8 @@ class ContextGenerator(private val client: CfcClient) {
         if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
         val replaces = withContext(Dispatchers.IO) { Files.exists(file) }
         if (replaces && resolved.selectsFiles == null) {
-            // With a budget the plan reads the files, as the run does: it is the plan of exactly that run.
+            // The plan of exactly that run: with a budget it reads the files, as that is the only way to know
+            // whether one of them fits (see above). It is no estimate; it is what keeps the earlier file.
             val plan = client.plan(resolved.options, FileFilter.first(MAX_LISTED_FILES) { it.skipped?.reason == SkipReason.IGNORED }, onProgress)
             if (holdsNothing(request, plan.selectedCount, plan.leftOutCount)) {
                 throw nothingToEmbed(request, plan.files, plan.warnings, plan.tokenBudget.takeIf { plan.overBudgetCount > 0 })

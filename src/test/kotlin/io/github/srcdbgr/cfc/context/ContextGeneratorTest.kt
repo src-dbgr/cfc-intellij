@@ -498,4 +498,11 @@ class ContextGeneratorTest {
         assertTrue(run.arguments.containsAll(listOf("--changed", "--token-budget=150")))
         assertEquals(listOf("src/main.rs", "src/sub/a.txt"), named(run))
     }
+    @Test
+    fun `no estimate is made of a request with a budget, whose plan would read every file again`() = runBlocking<Unit> {
+        assertNull(generator.estimate(wholeRoot.copy(tokenBudget = 150)))
+        assertEquals("cfc was not run", emptyList<String>(), commands)
+
+        assertEquals(5185L, generator.estimate(wholeRoot))
+    }
 }
