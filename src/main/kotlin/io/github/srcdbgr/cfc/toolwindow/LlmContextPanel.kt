@@ -212,22 +212,26 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         }
     }
 
-    private fun show(plan: PlanResult) {
-        summary.text = CfcBundle.message(
+    /** Shows what a preview found. */
+    internal fun show(plan: PlanResult) {
+        val counts = CfcBundle.message(
             "toolwindow.summary.plan",
             plan.selectedCount,
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty() +
-            budget(counted = false, plan.tokenBudget, plan.overBudgetCount) +
-            listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings)
+        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty()
+        summarize(
+            budget(counted = false, plan.tokenBudget, plan.overBudgetCount) + counts +
+                listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings),
+        )
         table.show(plan.files)
     }
 
-    private fun show(result: ConcatResult) {
+    /** Shows what a count of the tokens found. */
+    internal fun show(result: ConcatResult) {
         val tokens = result.tokens
-        summary.text = if (tokens != null) {
+        val counts = if (tokens != null) {
             CfcBundle.message(
                 "toolwindow.summary.tokens",
                 Presentation.count(tokens.count),
@@ -239,23 +243,37 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         } else {
             CfcBundle.message("toolwindow.summary.measured", Presentation.size(result.bytes), result.embeddedCount, result.skippedCount)
         }
-        summary.text += budget(counted = true, result.tokenBudget, result.overBudgetCount) +
-            listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings)
+        summarize(
+            budget(counted = true, result.tokenBudget, result.overBudgetCount) + counts +
+                listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings),
+        )
         table.show(result.files)
     }
 
     /**
-     * What became of the budget of tokens, if the run had one: that the numbers before it are
+     * Shows the summary of a result. It is one line, and a tool window is narrow: what does not
+     * fit is cut off at the end of the line, so the line begins with what must not be missed (see
+     * [budget]), and its tooltip says all of it.
+     */
+    private fun summarize(@Nls text: String) {
+        summary.text = text
+        summary.toolTipText = text
+    }
+
+    /**
+     * What became of the budget of tokens, if the run had one: that the numbers after it are
      * those of a document within the budget (what Copy would give), not of everything that is
      * selected, and how many files were left out for it. Which ones, the table says (the status of
-     * each is "over budget").
+     * each is "over budget"). It is what a summary begins with: read without it, the numbers of
+     * such a run are taken for those of the selection, and the end of the line is the part that a
+     * narrow tool window cuts off.
      *
      * @param counted whether the run counted the tokens of the document (Count Tokens), or planned it (Preview)
      */
     private fun budget(counted: Boolean, tokenBudget: Long?, overBudget: Int): String {
         if (tokenBudget == null) return ""
         val key = if (counted) "toolwindow.summary.budget.count" else "toolwindow.summary.budget.plan"
-        return SEPARATOR + CfcBundle.message(key, Presentation.tokens(tokenBudget), overBudget)
+        return CfcBundle.message(key, Presentation.tokens(tokenBudget), overBudget) + SEPARATOR
     }
 
     /** What the run warns about: why there is nothing, for one. */

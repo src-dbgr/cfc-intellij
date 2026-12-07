@@ -202,8 +202,10 @@ where the `cfc` in use has them, and say so where it has not.
   each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
   `git check-ref-format` would take it for a branch, and has 500 ms for all of it.
 - **With a budget, a count is the count of what Copy gives.** Count Tokens measures the document
-  of the files that fit, not the whole selection; the summary says "counted within the budget of
-  100k" and how many files were left out, so the number is not read as the size of the project.
+  of the files that fit, not the whole selection; the summary begins with "Counted within the budget
+  of 100k" and how many files were left out, so the number is not read as the size of the project.
+  It begins with it because the line is cut off at its end where the tool window is narrow; its
+  tooltip says all of it.
   After `output_too_large` no estimate is asked for where there is a budget: its plan would read
   every file again, without progress, for one number.
 

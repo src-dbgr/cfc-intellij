@@ -9,6 +9,9 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.TokenCount
+import io.github.srcdbgr.cfc.client.model.PlanResult
+import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.presentation.Presentation
@@ -320,5 +323,28 @@ class UserInterfaceTest : BasePlatformTestCase() {
         assertEquals("1M", Presentation.tokens(1_000_000))
         assertEquals(Presentation.count(99_500), Presentation.tokens(99_500))
         assertEquals("150", Presentation.tokens(150))
+    }
+
+    fun `test the summary of a run with a budget begins with the budget, and says all of it in its tooltip`() {
+        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
+        val window = LlmContextPanel(project, disposable)
+        fun summary() = UIUtil.findComponentsOfType(window.component, JLabel::class.java).single { it.toolTipText != null && it !is javax.swing.table.TableCellRenderer }
+        val counted = ConcatResult(
+            root = "/p", format = "plain", output = null, bytes = 2048, tokens = TokenCount("cl100k_base", 512), embeddedCount = 2, skippedCount = 1,
+            files = emptyList(), warnings = emptyList(), document = null, tokenBudget = 5000, overBudgetCount = 1,
+        )
+
+        window.show(counted)
+        // A narrow tool window cuts the line off at its end: what must not be missed is at its beginning.
+        assertEquals("Counted within the budget of 5k; 1 file left out · 512 tokens (cl100k_base) · 2 KiB · 2 embedded, 1 skipped (first 0 listed)", summary().text)
+        assertEquals(summary().text, summary().toolTipText)
+
+        window.show(PlanResult("/p", "plain", estimatedBytes = 2048, totalBytes = 1024, selectedCount = 2, leftOutCount = 0, files = emptyList(), tokenBudget = 5000))
+        assertTrue(summary().text, summary().text.startsWith("Within the budget of 5k; all files fit · 2 files (1 KiB), 0 left out"))
+
+        // Without a budget nothing is said of one.
+        window.show(counted.copy(tokenBudget = null, overBudgetCount = 0))
+        assertTrue(summary().text, summary().text.startsWith("512 tokens (cl100k_base) · "))
+        Disposer.dispose(disposable)
     }
 }
