@@ -7,6 +7,7 @@ import io.github.srcdbgr.cfc.client.exec.CfcExecutor
 import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.testing.FakeProcessRunner
 import io.github.srcdbgr.cfc.testing.Fixtures
@@ -373,5 +374,128 @@ class ContextGeneratorTest {
 
         assertEquals(6, generator.preview(wholeRoot).files.size)
         assertEquals(listOf("project/logo.png"), generator.render(wholeRoot, maxOutputBytes = null).files.map { it.displayPath })
+    }
+    // --- the changed files, and a budget of tokens ------------------------------------------------
+
+    private fun changedFiles(changes: ChangedFiles = ChangedFiles(), tokenBudget: Long? = null) =
+        ContextRequest(ContextScope.Directory(root), CfcFilters(), capabilities = capabilities, changed = changes, tokenBudget = tokenBudget)
+
+    @Test
+    fun `the changed files of a root are one run of the root, which cfc narrows down itself`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("changed-concat.json")
+
+        generator.render(changedFiles(ChangedFiles(since = "main", diff = true)), maxOutputBytes = null)
+
+        val invocation = invocations.single()
+        assertTrue(invocation.arguments.containsAll(listOf("--changed", "--since=main", "--diff")))
+        assertNull("git tells the files; the plugin names none", invocation.stdin)
+        assertFalse("the tree is the one cfc gives such a run: that of the changed files", invocation.arguments.any { it.startsWith("--tree") || it == "--no-tree" })
+    }
+
+    @Test
+    fun `a preview, a count, a copy and a save of the changed files ask for the same changes`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("changed-concat.json")
+        planOutput = Fixtures.text("changed-plan.json")
+        val request = changedFiles(ChangedFiles(since = "v1"), tokenBudget = 8000)
+
+        generator.preview(request)
+        generator.measure(request)
+        generator.render(request, maxOutputBytes = null)
+        generator.save(request, earlierFile())
+
+        assertEquals(5, invocations.size)
+        invocations.forEach { invocation ->
+            assertTrue(invocation.toString(), invocation.arguments.containsAll(listOf("--changed", "--since=v1", "--token-budget=8000")))
+        }
+    }
+
+    @Test
+    fun `where nothing has changed there is no document, and the failure says that this is why`() {
+        concatOutput = Fixtures.text("changed-concat.json").replace(Regex("\"files\":\\[.*?],\"warnings\""), "\"files\":[],\"warnings\"")
+            .replace("\"embedded\":4,\"skipped\":1", "\"embedded\":0,\"skipped\":0")
+        planOutput = Fixtures.text("changed-plan.json").replace("\"selected\":4,\"left_out\":1", "\"selected\":0,\"left_out\":0")
+        val changes = ChangedFiles(since = "main")
+
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(changedFiles(changes), maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(changedFiles(changes), earlierFile()) } }
+
+        assertEquals(changes, copied.changed)
+        assertEquals(changes, saved.changed)
+        assertNull(copied.tokenBudget)
+        assertEquals("the file was not asked for", listOf("concat", "plan"), commands)
+    }
+
+    @Test
+    fun `changes without a file as it is now are still a document, as it says what has changed`() = runBlocking<Unit> {
+        // All that changed was deleted: the document has the list of the changes, and the diff, and no file.
+        concatOutput = Fixtures.text("changed-concat.json").replace("\"embedded\":4,\"skipped\":1", "\"embedded\":0,\"skipped\":1")
+        planOutput = Fixtures.text("changed-plan.json").replace("\"selected\":4,\"left_out\":1", "\"selected\":0,\"left_out\":1")
+
+        assertEquals(0, generator.render(changedFiles(ChangedFiles(diff = true)), maxOutputBytes = null).embeddedCount)
+        generator.save(changedFiles(ChangedFiles(diff = true)), earlierFile())
+
+        assertEquals(listOf("concat", "plan", "concat"), commands)
+    }
+
+    @Test
+    fun `no other run says that nothing has changed`() {
+        concatOutput = Fixtures.text("concat-document.json").replace(Regex("\"embedded\":\\d+"), "\"embedded\":0")
+
+        val failure = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(wholeRoot, maxOutputBytes = null) } }
+
+        assertNull(failure.changed)
+        assertNull(failure.tokenBudget)
+    }
+
+    @Test
+    fun `a budget is the budget of every run of a request, and no run has one unasked`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("budget-concat.json")
+        planOutput = Fixtures.text("budget-plan.json")
+        val request = wholeRoot.copy(tokenBudget = 150)
+
+        generator.preview(request)
+        generator.measure(request)
+        generator.save(request, newFile())
+        generator.measure(wholeRoot)
+
+        assertEquals(listOf(true, true, true, false), invocations.map { "--token-budget=150" in it.arguments })
+    }
+
+    @Test
+    fun `a run with a budget tells how many files did not fit, also where it keeps none of them`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("budget-concat.json")
+        planOutput = Fixtures.text("budget-plan.json")
+        val request = wholeRoot.copy(tokenBudget = 150)
+
+        val copied = generator.render(request, maxOutputBytes = null)
+
+        assertEquals(2, copied.overBudgetCount)
+        assertEquals(150L, copied.tokenBudget)
+        assertEquals(2, generator.preview(request).overBudgetCount)
+    }
+
+    @Test
+    fun `where not one file fits the budget there is no document, and the failure names the budget`() {
+        concatOutput = Fixtures.text("budget-concat.json").replace("\"embedded\":3", "\"embedded\":0")
+        planOutput = Fixtures.text("budget-plan.json").replace("\"selected\":3", "\"selected\":0")
+        val request = wholeRoot.copy(tokenBudget = 150)
+
+        val copied = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.render(request, maxOutputBytes = null) } }
+        val saved = assertThrows(NothingToEmbedException::class.java) { runBlocking { generator.save(request, earlierFile()) } }
+
+        assertEquals(150L, copied.tokenBudget)
+        assertEquals(150L, saved.tokenBudget)
+    }
+
+    @Test
+    fun `the plan that resolves the folders of a selection lists every file below them, changed and fitting or not`() = runBlocking<Unit> {
+        val request = selection(directories = listOf("src")).copy(changed = ChangedFiles(), tokenBudget = 150)
+
+        generator.measure(request)
+
+        val (resolving, run) = invocations
+        assertFalse(resolving.arguments.any { it == "--changed" || it.startsWith("--token-budget") })
+        assertTrue(run.arguments.containsAll(listOf("--changed", "--token-budget=150")))
+        assertEquals(listOf("src/main.rs", "src/sub/a.txt"), named(run))
     }
 }

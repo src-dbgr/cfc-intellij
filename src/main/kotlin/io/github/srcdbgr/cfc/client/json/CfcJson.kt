@@ -12,8 +12,10 @@ import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangeKind
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
+import io.github.srcdbgr.cfc.client.model.FileChange
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
@@ -54,7 +56,7 @@ data class OutputLimits(val total: Long? = null, val document: Long? = null) {
  * large project is megabytes of JSON. A file is read, offered to the [FileFilter] and forgotten
  * unless that keeps it. A field the schema does not describe is passed over unread, which is how
  * fields that were added are tolerated; enumeration values that were added become "something
- * else" ([SkipReason.OTHER], [CfcErrorKind.UNKNOWN], an event that is skipped), as the stability
+ * else" ([SkipReason.OTHER], [ChangeKind.OTHER], [CfcErrorKind.UNKNOWN], an event that is skipped), as the stability
  * rules of the schema ask of a reader.
  */
 object CfcJson {
@@ -112,6 +114,7 @@ object CfcJson {
             val event = JsonParser.parseString(line).takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
             when (event.string("event")) {
                 "scan" -> ProgressEvent.Scan(event.long("entries"), event.stringOrNull("path"))
+                "fit" -> ProgressEvent.Fit(offered = event.int("offered"), total = event.int("total"), taken = event.int("taken"))
                 "file" -> ProgressEvent.File(
                     index = event.int("index"),
                     total = event.int("total"),
@@ -131,13 +134,17 @@ object CfcJson {
         }
     }
 
-    /** The top level of an output: its small fields as a tree, its files as the filter kept them. */
-    private class TopLevel(val scalars: JsonObject, val files: List<FileEntry>?)
+    /**
+     * The top level of an output: its small fields as a tree, its files as the filter kept them.
+     *
+     * @param overBudget how many of all its files did not fit a budget of tokens, kept or not
+     */
+    private class TopLevel(val scalars: JsonObject, val files: List<FileEntry>?, val overBudget: Int)
 
     /** The fields that are read; every other is skipped without being held. */
     private val SMALL_FIELDS = setOf(
         "schema_version", "command", "error",
-        "root", "format", "output", "bytes", "tokens", "counts", "warnings",
+        "root", "format", "output", "bytes", "tokens", "token_budget", "counts", "warnings",
         "estimated_bytes", "total_bytes",
         "version", "commands", "formats", "token_encodings", "features",
     )
@@ -146,6 +153,7 @@ object CfcJson {
     private fun readTopLevel(json: JsonReader, input: LimitedReader, documentLimit: Long?, keep: FileFilter): TopLevel {
         val scalars = JsonObject()
         var files: MutableList<FileEntry>? = null
+        var overBudget = 0
         json.beginObject()
         while (json.hasNext()) {
             val name = json.nextName()
@@ -156,7 +164,10 @@ object CfcJson {
                     while (json.hasNext()) {
                         val entry = JsonParser.parseReader(json)
                         if (!entry.isJsonObject) throw CfcProtocolException("The field 'files' of the cfc output is not an array of objects")
-                        fileEntry(entry.asJsonObject).let { if (keep.keep(it)) kept += it }
+                        fileEntry(entry.asJsonObject).let {
+                            if (it.skipped?.reason == SkipReason.OVER_BUDGET) overBudget++
+                            if (keep.keep(it)) kept += it
+                        }
                     }
                     json.endArray()
                 }
@@ -172,7 +183,7 @@ object CfcJson {
         }
         json.endObject()
         checkSchemaVersion(scalars)
-        return TopLevel(scalars, files)
+        return TopLevel(scalars, files, overBudget)
     }
 
     private fun checkSchemaVersion(fields: JsonObject) {
@@ -196,6 +207,8 @@ object CfcJson {
             files = files(fields),
             warnings = warnings(this),
             document = stringOrNull("document"),
+            tokenBudget = longOrNull("token_budget"),
+            overBudgetCount = fields.overBudget,
         )
     }
 
@@ -210,6 +223,9 @@ object CfcJson {
             leftOutCount = counts.int("left_out"),
             files = files(fields),
             warnings = warnings(this),
+            tokens = objOrNull("tokens")?.let(::tokenCount),
+            tokenBudget = longOrNull("token_budget"),
+            overBudgetCount = fields.overBudget,
         )
     }
 
@@ -233,7 +249,13 @@ object CfcJson {
         size = file.longOrNull("size"),
         inDocument = file.boolean("in_document"),
         skipped = file.objOrNull("skipped")?.let(::skipped),
+        change = file.objOrNull("change")?.let(::change),
     )
+
+    private fun change(change: JsonObject): FileChange {
+        val kind = change.string("kind")
+        return FileChange(ChangeKind.fromWireName(kind), kind, from = change.stringOrNull("from"))
+    }
 
     private fun skipped(skipped: JsonObject): Skipped {
         val reason = skipped.string("reason")
@@ -261,6 +283,8 @@ object CfcJson {
             path = error.stringOrNull("path"),
             pattern = error.stringOrNull("pattern"),
             limit = error.longOrNull("limit"),
+            tokenBudget = error.longOrNull("token_budget"),
+            tokensNeeded = error.longOrNull("tokens_needed"),
         )
     }
 }

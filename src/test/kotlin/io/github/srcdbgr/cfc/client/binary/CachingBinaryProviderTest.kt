@@ -8,6 +8,7 @@ import io.github.srcdbgr.cfc.testing.Fixtures
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -105,5 +106,18 @@ class CachingBinaryProviderTest {
         assertEquals(custom, probed.path)
         assertEquals(bundled, binary().path)
         assertEquals(2, runner.calls.size)
+    }
+    @Test
+    fun `what is known without asking is what was verified for the path the settings hold now`() {
+        assertNull("nothing is asked to find out", provider.known())
+        assertEquals(0, runner.calls.size)
+
+        val verified = binary()
+        assertEquals(verified, provider.known())
+        assertEquals(1, runner.calls.size)
+
+        customPath = executable(temporary.root.toPath().resolve("custom/cfc")).toString()
+        assertNull("another path is another executable, which was not asked yet", provider.known())
+        assertEquals(1, runner.calls.size)
     }
 }

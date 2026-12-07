@@ -16,7 +16,10 @@ import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcOptions
+import io.github.srcdbgr.cfc.client.model.ChangeKind
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
+import io.github.srcdbgr.cfc.client.model.FileChange
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 import io.github.srcdbgr.cfc.client.model.SkipReason
@@ -33,6 +36,7 @@ import io.github.srcdbgr.cfc.context.NothingToEmbedException
 import io.github.srcdbgr.cfc.context.ProjectPlaces
 import io.github.srcdbgr.cfc.context.ScopeResolution
 import io.github.srcdbgr.cfc.context.SelectedItem
+import io.github.srcdbgr.cfc.testing.Git
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
@@ -565,8 +569,209 @@ class CfcIntegrationTest {
     fun `what the cfc under test can do is what the client knows about`() {
         // A cfc that announces an ability the plugin has a use for runs through the other branch of the
         // tests above; this only keeps the names in view when the bundled version is raised.
-        val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION + CfcCapabilities.IGNORE_FILES_ABOVE
+        val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION + CfcCapabilities.IGNORE_FILES_ABOVE +
+            CfcCapabilities.CHANGED + CfcCapabilities.TOKEN_BUDGET
         println("cfc ${binary.version.version} features: ${binary.version.features}; unknown to the plugin: ${binary.version.features - known}")
+    }
+
+    // --- the changed files (a cfc that can tell them, and the git of the machine) ------------------
+
+    /** Makes the project a repository with one commit, then changes it: a file of every kind of change. */
+    private fun changedProject() {
+        assumeTrue("the cfc under test cannot tell changed files", binary.capabilities.changed)
+        Git.assumeInstalled()
+        Git.commitAll(project.root)
+        project.write("src/main.rs", "fn main() { println!(\"changed\"); }\n")
+        Files.delete(project.root.resolve("docs/guide.md"))
+        Git.run(project.root, "mv", "src/util/strings.rs", "src/util/text.rs")
+        project.write("src/new.rs", "pub fn new() {}\n")
+        project.write("src/added.rs", "pub fn added() {}\n")
+        Git.run(project.root, "add", "src/added.rs")
+        project.write("build/changed.txt", "ignored by .gitignore\n")
+    }
+
+    private fun changed(since: String? = null, diff: Boolean = false) = options.copy(changed = ChangedFiles(since, diff))
+
+    @Test
+    fun `the changed files are those git tells, each with what became of it, and nothing that has not changed`() = runBlocking<Unit> {
+        changedProject()
+
+        val result = concat(changed(), ConcatDestination.InResult)
+
+        assertEquals(
+            mapOf(
+                "docs/guide.md" to FileChange(ChangeKind.DELETED, "deleted"),
+                "src/added.rs" to FileChange(ChangeKind.ADDED, "added"),
+                "src/main.rs" to FileChange(ChangeKind.MODIFIED, "modified"),
+                "src/new.rs" to FileChange(ChangeKind.UNTRACKED, "untracked"),
+                "src/util/text.rs" to FileChange(ChangeKind.RENAMED, "renamed", from = "src/util/strings.rs"),
+            ),
+            result.files.associate { it.relativePath to it.change },
+        )
+        assertEquals(SkipReason.DELETED, result.files.single { it.skipped != null }.skipped?.reason)
+        assertEquals(4, result.embeddedCount)
+        val document = result.document!!
+        assertTrue(document, document.contains("println!(\"changed\")"))
+        assertFalse("a file that has not changed", document.contains("# Sample"))
+        assertFalse("no diff unless it is asked for", document.contains("diff --git"))
+        // The plan of the run lists the same files.
+        assertEquals(result.files.map { it.relativePath to it.change }, plan(changed()).files.map { it.relativePath to it.change })
+    }
+
+    @Test
+    fun `the diff shows how the files have changed, in the document`() = runBlocking<Unit> {
+        changedProject()
+
+        val document = concat(changed(diff = true), ConcatDestination.InResult).document!!
+
+        assertTrue(document, document.contains("diff --git a/src/main.rs b/src/main.rs"))
+        assertTrue(document, document.contains("-fn main() {}"))
+        assertTrue(document, document.contains("+fn main() { println!(\"changed\"); }"))
+    }
+
+    @Test
+    fun `since a branch, the changes are what the work has committed since it left the branch, and what is not committed yet`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot tell changed files", binary.capabilities.changed)
+        Git.assumeInstalled()
+        Git.commitAll(project.root)
+        Git.run(project.root, "checkout", "-q", "-b", "work")
+        project.write("src/main.rs", "fn main() { /* committed on the branch */ }\n")
+        Git.run(project.root, "commit", "-q", "-am", "work")
+        project.write("README.md", "# Sample, not committed yet\n")
+
+        val sinceLastCommit = plan(changed())
+        val sinceMain = plan(changed(since = "main"))
+
+        assertEquals(listOf("README.md"), sinceLastCommit.files.map { it.relativePath })
+        assertEquals(listOf("README.md", "src/main.rs"), sinceMain.files.map { it.relativePath })
+    }
+
+    @Test
+    fun `where nothing has changed the run lists no file, and the use case makes no document of it`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot tell changed files", binary.capabilities.changed)
+        Git.assumeInstalled()
+        Git.commitAll(project.root)
+        val request = ContextRequest(ContextScope.Directory(project.root), CfcFilters(), capabilities = binary.capabilities, changed = ChangedFiles())
+
+        assertEquals(emptyList<String?>(), plan(changed()).files.map { it.relativePath })
+        val failure = runCatching { ContextGenerator(client).render(request, maxOutputBytes = null) }.exceptionOrNull()
+
+        assertEquals(ChangedFiles(), (failure as NothingToEmbedException).changed)
+    }
+
+    @Test
+    fun `changes that leave no file as it is now are still a document of the changes`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot tell changed files", binary.capabilities.changed)
+        Git.assumeInstalled()
+        Git.commitAll(project.root)
+        Files.delete(project.root.resolve("docs/guide.md"))
+        val request = ContextRequest(ContextScope.Directory(project.root), CfcFilters(), capabilities = binary.capabilities, changed = ChangedFiles(diff = true))
+
+        val result = ContextGenerator(client).render(request, maxOutputBytes = null)
+
+        assertEquals(0, result.embeddedCount)
+        assertTrue(result.document, result.document!!.contains("-# Guide"))
+    }
+
+    @Test
+    fun `a revision that names no commit is refused, also one that reads like an option`() = runBlocking<Unit> {
+        changedProject()
+
+        listOf("no-such-branch", "--output=${outside.resolve("written-by-git.txt")}").forEach { revision ->
+            val failure = failure { plan(changed(since = revision)) }
+
+            assertEquals(revision, CfcErrorKind.INVALID_REVISION, failure.error.kind)
+            assertEquals(2, failure.exitCode)
+        }
+        assertEquals(emptyList<Path>(), Files.list(outside).use { it.toList() })
+    }
+
+    @Test
+    fun `outside of a repository git cannot tell what has changed, and the failure says so`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot tell changed files", binary.capabilities.changed)
+        Git.assumeInstalled()
+        assumeTrue("the temporary directory lies in a repository", generateSequence(project.root) { it.parent }.none { Files.exists(it.resolve(".git")) })
+
+        val failure = failure { plan(changed()) }
+
+        assertEquals(CfcErrorKind.GIT, failure.error.kind)
+        assertEquals(1, failure.exitCode)
+        assertEquals(project.root.toString(), failure.error.path)
+    }
+
+    // --- a budget of tokens (a cfc that keeps one) -------------------------------------------------
+
+    private fun budgetProject() {
+        assumeTrue("the cfc under test keeps no budget of tokens", binary.capabilities.tokenBudget)
+        project.write("large.txt", "one word after another ".repeat(2000))
+    }
+
+    @Test
+    fun `a document with a budget holds the files that fit, and the run tells which did not`() = runBlocking<Unit> {
+        budgetProject()
+        val events = mutableListOf<ProgressEvent>()
+
+        val result = concat(options.copy(tokenBudget = 400), ConcatDestination.InResult) { synchronized(events) { events += it } }
+
+        assertEquals(400L, result.tokenBudget)
+        assertTrue("the run has counted the tokens, unasked", result.tokens!!.count in 1..400)
+        assertEquals(listOf("large.txt"), result.files.filter { it.skipped?.reason == SkipReason.OVER_BUDGET }.map { it.relativePath })
+        assertEquals(1, result.overBudgetCount)
+        assertFalse(result.document!!.contains("one word after another"))
+        assertTrue(result.document, result.document!!.contains("fn main() {}"))
+        // The fitting is a phase of the progress, before the files of the document.
+        val fit = events.filterIsInstance<ProgressEvent.Fit>().last()
+        assertEquals(fit.total, fit.offered)
+        assertEquals(result.embeddedCount, fit.taken)
+    }
+
+    @Test
+    fun `a plan with a budget says what the run will say`() = runBlocking<Unit> {
+        budgetProject()
+        val budget = options.with { copy(includeHeader = false) }.copy(tokenBudget = 400)
+
+        val plan = plan(budget)
+        val run = concat(budget, ConcatDestination.Measure)
+
+        assertEquals(run.files, plan.files)
+        assertEquals(run.tokens, plan.tokens)
+        assertEquals(run.bytes, plan.estimatedBytes)
+        assertEquals(400L, plan.tokenBudget)
+        assertEquals(1, plan.overBudgetCount)
+    }
+
+    @Test
+    fun `a budget the document does not fit even without a file is refused, with what it takes`() = runBlocking<Unit> {
+        budgetProject()
+        val output = outside.resolve("context.txt")
+
+        val failure = failure { concat(options.copy(tokenBudget = 5), ConcatDestination.ToFile(output)) }
+
+        assertEquals(CfcErrorKind.TOKEN_BUDGET_TOO_SMALL, failure.error.kind)
+        assertEquals(3, failure.exitCode)
+        assertEquals(5L, failure.error.tokenBudget)
+        assertTrue(failure.error.tokensNeeded!! > 5)
+        assertFalse(Files.exists(output))
+    }
+
+    @Test
+    fun `where not one file fits the budget no document is made, and the budget is named as the reason`() = runBlocking<Unit> {
+        budgetProject()
+        // Room for the header and nothing else: no tree, and one file that is far too large.
+        val request = ContextRequest(
+            ContextScope.Selection(project.root, files = listOf("large.txt"), directories = emptyList()),
+            CfcFilters(includeTree = false),
+            capabilities = binary.capabilities,
+            tokenBudget = 200,
+        )
+        val earlier = Files.writeString(outside.resolve("earlier.txt"), "the document of an earlier run")
+
+        val copied = runCatching { ContextGenerator(client).render(request, maxOutputBytes = null) }.exceptionOrNull()
+        val saved = runCatching { ContextGenerator(client).save(request, earlier) }.exceptionOrNull()
+
+        assertEquals(200L, (copied as NothingToEmbedException).tokenBudget)
+        assertEquals(200L, (saved as NothingToEmbedException).tokenBudget)
+        assertEquals("the document of an earlier run", Files.readString(earlier))
     }
 
     // --- failures --------------------------------------------------------------------------------

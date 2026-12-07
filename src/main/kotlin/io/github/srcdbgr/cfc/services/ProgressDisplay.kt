@@ -5,8 +5,9 @@ import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
 
 /**
- * Shows the progress events of cfc in the progress indicator of a background task: the scan as a
- * step without a known end, the files as the fraction of the document that is written.
+ * Shows the progress events of cfc in the progress indicator of a background task: the scan, and
+ * the fitting of the files into a budget of tokens, as steps without a known end, the files as the
+ * fraction of the document that is written.
  *
  * Not thread-safe: the events are shown by one coroutine, in their order.
  */
@@ -16,6 +17,7 @@ internal class ProgressDisplay(private val reporter: SequentialProgressReporter)
     fun show(event: ProgressEvent) {
         when (event) {
             is ProgressEvent.Scan -> if (shown == 0) reporter.indeterminateStep(CfcBundle.message("progress.scanning", event.entries))
+            is ProgressEvent.Fit -> if (shown == 0) reporter.indeterminateStep(CfcBundle.message("progress.fitting", event.offered, event.total))
             is ProgressEvent.File -> {
                 // The reporter only moves forward, a step at a time: a file that does not reach the next step is not shown.
                 val reached = if (event.total > 0) (event.index.toLong() * STEPS / event.total).toInt().coerceIn(0, STEPS) else 0

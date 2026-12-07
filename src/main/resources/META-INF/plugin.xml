@@ -13,6 +13,11 @@
         <ul>
             <li><b>Copy as LLM Context</b> (Ctrl+Alt+Shift+Z, on macOS ⌥⇧⌘Z) and <b>Save LLM Context As…</b> for any
                 selection of files and folders in the Project view, or for the file in the editor.</li>
+            <li><b>Copy Changed Files as LLM Context</b>: what you have changed since the last commit, or since
+                your work left a branch, optionally with the diff. For a review, or to have the work at hand
+                explained.</li>
+            <li>A <b>token budget</b> (say 100k): the document then holds the files that fit, the important
+                ones first, and the plugin tells which were left out.</li>
             <li>The <b>LLM Context</b> tool window: filter by extension, pattern, name and content, preview which
                 files a run would embed and how large the document would be, count its tokens, then copy or save
                 it. The filters are remembered per project.</li>
@@ -93,8 +98,23 @@
             </action>
             <action id="io.github.srcdbgr.cfc.SaveLlmContextAs"
                     class="io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction"/>
+            <!--
+                The changed files, as git tells them, of the root the selection belongs to. No shortcut, for
+                the reason "Save LLM Context As…" has none; they can be given one under Settings | Keymap.
+            -->
+            <action id="io.github.srcdbgr.cfc.CopyChangedAsLlmContext"
+                    class="io.github.srcdbgr.cfc.actions.CopyChangedAsLlmContextAction"/>
+            <action id="io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext"
+                    class="io.github.srcdbgr.cfc.actions.CopyChangedSinceAsLlmContextAction"/>
             <separator/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="after" relative-to-action="CutCopyPasteGroup"/>
+        </group>
+        <!-- In an editor: what has changed in the project (or the repository) of its file. -->
+        <group id="io.github.srcdbgr.cfc.EditorGroup">
+            <separator/>
+            <reference ref="io.github.srcdbgr.cfc.CopyChangedAsLlmContext"/>
+            <reference ref="io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </group>
     </actions>
 </idea-plugin>

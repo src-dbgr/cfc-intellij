@@ -31,6 +31,18 @@ data class CfcCapabilities(val features: Set<String>) {
      */
     val ignoreFilesAbove: Boolean get() = IGNORE_FILES_ABOVE in features
 
+    /**
+     * `--changed`, with `--since` and `--diff`: a run of the files git tells as changed, which says
+     * what became of each (`change`). Without it there is no such run.
+     */
+    val changed: Boolean get() = CHANGED in features
+
+    /**
+     * `--token-budget`: a document of the files that fit into a number of tokens; what does not fit
+     * is reported as `over_budget`. Without it a document holds every file that is selected.
+     */
+    val tokenBudget: Boolean get() = TOKEN_BUDGET in features
+
     companion object {
         /** `--files-from`, `--progress` and `--include-document`: what every invocation of the client relies on. */
         val REQUIRED: Set<String> = setOf("files_from", "progress", "include_document")
@@ -39,5 +51,9 @@ data class CfcCapabilities(val features: Set<String>) {
         const val DIRECTORIES_IN_FILES: String = "directories_in_files"
         const val TREE_SELECTION: String = "tree_selection"
         const val IGNORE_FILES_ABOVE: String = "ignore_files_above"
+
+        // The abilities of cfc 0.8.0.
+        const val CHANGED: String = "changed"
+        const val TOKEN_BUDGET: String = "token_budget"
     }
 }
