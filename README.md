@@ -37,14 +37,23 @@ Select any files and folders, then:
   the changes (added, modified, renamed, deleted, untracked) before the files as they are now;
   with **Show the diff when copying changed files** in the settings it also holds the unified
   diff. A deleted file is named and has no content.
-- **Copy Files Changed Since Branch as LLM Context…** asks for a branch, a tag or a commit, and
+- **Copy Changes Since…** asks for a branch, a tag or a commit, and
   copies what the work has changed since it left that revision (as `git diff main...` tells it),
   with what is not committed yet on top: what a review of the branch looks at. The dialog suggests
   the default branch of the repository (the one `origin/HEAD` names, else `main` or `master`).
 
 The two need git on the `PATH` (2.30 or newer) and a `cfc` that can tell changed files (0.8.0 or
-newer, as the bundled one); with an older `cfc` of your own they are disabled and say why. They
-have no shortcut of their own; give them one under Settings | Keymap.
+newer; the bundled `cfc` is new enough). With an older `cfc` of your own they say so when they
+are called, and lead to the settings. They have no shortcut of their own; give them one under
+Settings | Keymap. The notification names what was copied ("Changes in backend since main") and
+lists deleted files apart from skipped ones. The directory tree of such a document shows the
+changed files and the folders that lead to them, not the project.
+
+**These two actions run git, and git runs the filters of the repository.** To tell what has
+changed, `cfc` starts `git`, which runs the clean and process filters the repository configures
+(`filter.<name>.clean`, `.process`; git-lfs is one), as every `git status` in that repository
+does. So the actions are disabled in a project you have not trusted (the IDE's safe mode), and
+say why. No other action of the plugin starts git.
 
 Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
 and which files were skipped, and why (binary, too large, unreadable).
@@ -54,7 +63,9 @@ With a **token budget** in the settings (say `100k`) a document never has more t
 manifests), then those nearest to the root and the smaller ones, and files a tool has written
 (lock files, minified code, generated code) last. The notification says how many files were left
 out ("12 files left out to fit 100k tokens") and offers **Narrow in LLM Context**; a **Preview**
-there lists every file with its status (`skipped: over budget`). If the header, the tree and (for
+there lists every file with its status (`skipped: over budget`). The directory tree of a document
+with a budget shows the files of the document only, not the project: a tree of the project would
+take its tokens from the files. If the header, the tree and (for
 the changed files) the list of changes and the diff alone take more than the budget, nothing is
 copied and the notification says how many tokens they take.
 
@@ -99,7 +110,9 @@ so it is not shared with the team).
 - **Token budget:** the most tokens a document may have, as in `100k` or `1M` (thousands and
   millions); empty for no budget. It holds for every document: Copy and Save of the context menu
   and of the tool window, Preview and Count Tokens. (With a budget a preview reads the files, as
-  only that tells which fit; it then says the exact size and token count.) The field is disabled
+  only that tells which fit; it then says the exact size and token count. Count Tokens counts
+  the document Copy would give, so its number is within the budget, and the summary says so and
+  how many files were left out.) The field is disabled
   while the `cfc` in use keeps no budget (one of your own from before 0.8.0); what was typed is
   kept for a `cfc` that does.
 - **Show the diff when copying changed files:** off by default; the document then holds the
@@ -260,8 +273,8 @@ What the plugin asks of `cfc` follows from what the `cfc` in use says it can do
 used to its abilities, and an older one through fallbacks. Two abilities matter beyond those the
 plugin requires: `directories_in_files` (selected folders are handed to `cfc` as they are, in one
 run) and `tree_selection` (a selection gets its own tree). Two have no fallback, as the plugin
-does not do the work of `cfc`: without `changed` the actions on the changed files are disabled,
-and without `token_budget` no budget is applied. The tests run against either kind:
+does not do the work of `cfc`: without `changed` the actions on the changed files say that they
+need a newer `cfc`, and without `token_budget` no budget is applied. The tests run against either kind:
 `CFC_TEST_BINARY` set to a `cfc` built from its repository runs the branches the bundled one
 does not reach.
 

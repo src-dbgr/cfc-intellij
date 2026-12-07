@@ -183,11 +183,29 @@ where the `cfc` in use has them, and say so where it has not.
   most of a project); the preview of the tool window lists them. With a budget `cfc plan` reads
   the files, as only that tells which fit: a preview then costs what the run costs, and says
   exactly what the run will say.
-- **Whether an action is enabled cannot wait for a process.** `CfcService.knownCapabilities` says
-  what the verified `cfc` can do if it has been asked already, and has it asked in the background
-  if not; until the answer is there the actions are offered (the bundled `cfc` can), and a run
-  that finds a `cfc` that cannot says so instead of running. The field of the budget in the
-  settings is disabled the same way, and after **Test** for the `cfc` that was tested.
+- **A `cfc` that cannot is told when it is asked, not by a greyed-out entry.** The actions on the
+  changed files stay enabled with an older `cfc` of the user's own: called, they say that they
+  need a newer one, with the way to the settings (`LlmContextService.changesAvailable`, from what
+  `CfcService.knownCapabilities` knows without waiting for a process; a `cfc` that has not
+  answered yet is asked by the run, which says the same). An entry that is disabled explains
+  nothing in a menu. The field of the budget in the settings is disabled, with a line that says
+  why, once the `cfc` in use has answered (the page asks it in the background), and after
+  **Test** for the `cfc` that was tested.
+- **Git is started only in a trusted project.** For `--changed`, `cfc` runs git, and git runs the
+  filters the repository configures (as `git status` does there): programs a repository names. So
+  `ProjectTrust` is asked three times: the actions are disabled in a project that is not trusted
+  and say why, a call that arrives all the same is answered with a notification before anything
+  is read or asked, and `LlmContextService` makes no run with `ChangedFiles` there, whoever asks.
+  Every other run of the plugin starts no program but `cfc`.
+- **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
+  follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
+  each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
+  `git check-ref-format` would take it for a branch, and has 500 ms for all of it.
+- **With a budget, a count is the count of what Copy gives.** Count Tokens measures the document
+  of the files that fit, not the whole selection; the summary says "counted within the budget of
+  100k" and how many files were left out, so the number is not read as the size of the project.
+  After `output_too_large` no estimate is asked for where there is a budget: its plan would read
+  every file again, without progress, for one number.
 
 ### Bounded memory
 
