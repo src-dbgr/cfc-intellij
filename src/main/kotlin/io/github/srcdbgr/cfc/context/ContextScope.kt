@@ -130,6 +130,23 @@ class ContextScopes(
     }
 
     /**
+     * The scope for "what has changed here": the whole root the selection belongs to, not the
+     * selection. Somebody who asks what has changed means the work at hand, wherever in it the
+     * file is that happens to be open or selected; the root is chosen as for the selection itself
+     * ([ofSelection]), so the paths and the ignore files are those of every other document of it.
+     * With nothing selected it is the directory of the project.
+     */
+    fun ofRootOf(items: Collection<SelectedItem>, project: ProjectPlaces, ignoreFilesAbove: Boolean): ScopeResolution {
+        if (items.isEmpty()) {
+            return project.directory?.let { ScopeResolution.Resolved(ofDirectory(it, ignoreFilesAbove)) } ?: ScopeResolution.Empty
+        }
+        return when (val selection = ofSelection(items, project, ignoreFilesAbove)) {
+            is ScopeResolution.Resolved -> ScopeResolution.Resolved(ContextScope.Directory(selection.scope.root))
+            else -> selection
+        }
+    }
+
+    /**
      * The scope for "this directory, all of it", as the tool window names one.
      *
      * A cfc that applies the ignore files above its root is given the directory as its root: it

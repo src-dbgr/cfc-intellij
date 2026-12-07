@@ -31,6 +31,37 @@ object SizeText {
 }
 
 /**
+ * A number of tokens as a person writes it and as cfc reads `TOKENS`: a number, optionally
+ * followed by `k` or `M` (powers of ten, as the windows of the models are named: `100k` is
+ * 100,000 tokens).
+ */
+object TokenText {
+    private val PATTERN = Regex("""(\d+)\s*([KM])?""", RegexOption.IGNORE_CASE)
+
+    /** @return the number of tokens; `null` if [text] is none (or one beyond what a `Long` holds) */
+    fun parse(text: String): Long? {
+        val match = PATTERN.matchEntire(text.trim()) ?: return null
+        val number = match.groupValues[1].toLongOrNull() ?: return null
+        val factor = when (match.groupValues[2].uppercase()) {
+            "K" -> THOUSAND
+            "M" -> MILLION
+            else -> 1
+        }
+        return if (number <= Long.MAX_VALUE / factor) number * factor else null
+    }
+
+    /** The shortest text [parse] reads back to exactly [tokens]. */
+    fun format(tokens: Long): String = when {
+        tokens > 0 && tokens % MILLION == 0L -> "${tokens / MILLION}M"
+        tokens > 0 && tokens % THOUSAND == 0L -> "${tokens / THOUSAND}k"
+        else -> tokens.toString()
+    }
+
+    private const val THOUSAND = 1_000L
+    private const val MILLION = 1_000_000L
+}
+
+/**
  * A list in one text field: its items are separated by commas or line ends; blanks around an item
  * do not count.
  *

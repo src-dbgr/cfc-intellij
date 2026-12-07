@@ -58,6 +58,8 @@ class SettingsStateTest : BasePlatformTestCase() {
         assertTrue(settings.respectGitignore)
         assertTrue(settings.includeTree)
         assertEquals(listOf(".git"), settings.alwaysIgnore)
+        assertNull("no budget of tokens unless one is set", settings.tokenBudget)
+        assertFalse(settings.changesWithDiff)
         assertEquals(CfcFilters(), settings.defaultFilters())
     }
 
@@ -68,8 +70,13 @@ class SettingsStateTest : BasePlatformTestCase() {
         settings.respectGitignore = false
         settings.includeTree = false
         settings.alwaysIgnore = listOf(".git", "node_modules/", "with space/")
+        settings.tokenBudget = 100_000
+        settings.changesWithDiff = true
 
         val reloaded = reloaded()
+
+        assertEquals(100_000L, reloaded.tokenBudget)
+        assertTrue(reloaded.changesWithDiff)
 
         assertEquals("/opt/cfc/bin/cfc", reloaded.customBinaryPath)
         assertEquals(CfcFormat.XML, reloaded.defaultFormat)
@@ -82,8 +89,12 @@ class SettingsStateTest : BasePlatformTestCase() {
     fun `test no clipboard limit and no pattern survive a restart as that, not as the defaults`() {
         settings.maxClipboardBytes = null
         settings.alwaysIgnore = emptyList()
+        settings.tokenBudget = 8000
+        settings.tokenBudget = null
 
         val reloaded = reloaded()
+
+        assertNull(reloaded.tokenBudget)
 
         assertNull(reloaded.maxClipboardBytes)
         assertEquals(emptyList<String>(), reloaded.alwaysIgnore)

@@ -328,4 +328,31 @@ class ContextScopesTest {
         // Above the temporary directory there may be a repository on this machine; then that is the answer.
         assertEquals(generateSequence(base) { it.parent }.firstOrNull { Files.exists(it.resolve(".git")) }, RepositoryLocator.GIT.repositoryRoot(outside))
     }
+    // --- what has changed here: the root of what is selected, all of it ---------------------------
+
+    private fun rootOf(projectDirectory: Path?, vararg items: SelectedItem) =
+        scopes.ofRootOf(items.toList(), ProjectPlaces(projectDirectory), ignoreFilesAbove = true)
+
+    @Test
+    fun `the changes asked for at a file are those of the root the file belongs to, not of the file`() {
+        assertEquals(resolved(ContextScope.Directory(project)), rootOf(project, file(project.resolve("src/App.kt"))))
+        assertEquals(resolved(ContextScope.Directory(project)), rootOf(project, directory(project.resolve("src")), file(project.resolve(".env"))))
+        // A repository in the project is a root of its own, as for every document.
+        val nested = project.resolve("vendor/library").also { repositories.add(it) }
+        assertEquals(resolved(ContextScope.Directory(nested)), rootOf(project, file(nested.resolve("lib.rs"))))
+    }
+
+    @Test
+    fun `asked nowhere in particular, the changes are those of the directory of the project`() {
+        assertEquals(resolved(ContextScope.Directory(project)), rootOf(project))
+        assertEquals(ScopeResolution.Empty, rootOf(null))
+    }
+
+    @Test
+    fun `asked at files of two repositories, the changes of neither are taken`() {
+        assertEquals(
+            ScopeResolution.SeveralRoots(listOf(other, repository)),
+            rootOf(repository, file(repository.resolve("a.txt")), file(other.resolve("b.txt"))),
+        )
+    }
 }

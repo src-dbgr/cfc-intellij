@@ -1,6 +1,6 @@
 package io.github.srcdbgr.cfc.testing
 
-/** The outputs of a real cfc 0.6.0, captured by `src/test/fixtures/capture.sh`. */
+/** The outputs of a real cfc, captured by `src/test/fixtures/capture.sh`: of 0.6.0, and of later ones for what they added. */
 object Fixtures {
     fun text(name: String): String =
         checkNotNull(Fixtures::class.java.getResourceAsStream("/fixtures/$name")) { "no fixture $name" }

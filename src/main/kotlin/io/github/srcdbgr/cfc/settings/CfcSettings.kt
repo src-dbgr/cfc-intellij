@@ -14,7 +14,8 @@ import io.github.srcdbgr.cfc.client.model.CfcFilters
  * The settings of the plugin (Settings | Tools | cfc), for the application.
  *
  * They are the defaults: the actions of the Project view run with them, and a project whose tool
- * window was never used starts from them ([defaultFilters]). The path of the executable belongs
+ * window was never used starts from them ([defaultFilters]). The budget of tokens is no default
+ * but a limit: it holds for every document, whoever asks for it. The path of the executable belongs
  * to this machine, so the settings do not roam.
  *
  * This is the state alone; the page that edits it is `settings.ui.CfcConfigurable`.
@@ -30,6 +31,12 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
 
         /** The largest document that is copied to the clipboard, in bytes; 0 is no limit. */
         @JvmField var maxClipboardBytes: Long = DEFAULT_MAX_CLIPBOARD_BYTES
+
+        /** The most tokens a document may have; 0 is no budget. */
+        @JvmField var tokenBudget: Long = 0
+
+        /** Whether a document of the changed files shows how they have changed, as a unified diff. */
+        @JvmField var changesWithDiff: Boolean = false
 
         @JvmField var respectGitignore: Boolean = true
 
@@ -64,6 +71,22 @@ class CfcSettings : PersistentStateComponent<CfcSettings.State> {
         get() = state.maxClipboardBytes.takeIf { it > 0 }
         set(value) {
             state.maxClipboardBytes = value?.coerceAtLeast(0) ?: 0
+        }
+
+    /**
+     * The budget of tokens every document is fitted into (copy, save, and the tool window); `null`
+     * is none. Kept also while the cfc in use keeps no budget: it is then not applied.
+     */
+    var tokenBudget: Long?
+        get() = state.tokenBudget.takeIf { it > 0 }
+        set(value) {
+            state.tokenBudget = value?.coerceAtLeast(0) ?: 0
+        }
+
+    var changesWithDiff: Boolean
+        get() = state.changesWithDiff
+        set(value) {
+            state.changesWithDiff = value
         }
 
     var respectGitignore: Boolean

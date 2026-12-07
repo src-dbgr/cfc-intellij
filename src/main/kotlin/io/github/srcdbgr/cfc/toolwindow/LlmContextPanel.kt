@@ -219,7 +219,9 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        ) + listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings)
+        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty() +
+            budget(plan.tokenBudget, plan.overBudgetCount) +
+            listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings)
         table.show(plan.files)
     }
 
@@ -237,8 +239,19 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
         } else {
             CfcBundle.message("toolwindow.summary.measured", Presentation.size(result.bytes), result.embeddedCount, result.skippedCount)
         }
-        summary.text += listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings)
+        summary.text += budget(result.tokenBudget, result.overBudgetCount) +
+            listed(result.files.size, result.embeddedCount + result.skippedCount) + said(result.warnings)
         table.show(result.files)
+    }
+
+    /**
+     * What became of the budget of tokens, if the run had one: how many files it left out. Which
+     * ones, the table says (the status of each is "over budget").
+     */
+    private fun budget(tokenBudget: Long?, overBudget: Int): String = when {
+        tokenBudget == null -> ""
+        overBudget > 0 -> SEPARATOR + CfcBundle.message("budget.left.out", overBudget, Presentation.tokens(tokenBudget))
+        else -> SEPARATOR + CfcBundle.message("budget.all.fit", Presentation.tokens(tokenBudget))
     }
 
     /** What the run warns about: why there is nothing, for one. */
@@ -250,6 +263,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
 
     private companion object {
         const val TOOLBAR_PLACE = "CfcLlmContextToolbar"
+        const val SEPARATOR = " · "
 
         /** The most of the height of the window the form takes before it scrolls. */
         const val MAX_FORM_SHARE = 0.6

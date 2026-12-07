@@ -4,6 +4,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcException
@@ -48,11 +49,14 @@ class LlmContextService(private val project: Project, private val coroutineScope
     /** Generates the document and puts it on the clipboard, unless it is larger than the settings (or the memory) allow. */
     fun copyToClipboard(spec: ContextSpec): Job = launchExclusively {
         val limit = CfcSettings.getInstance().maxClipboardBytes
-        val result = run(CfcBundle.message("progress.copy"), spec, onTooLarge = { request, limit -> offerAlternatives(spec, request, limit) }) { request, listener ->
+        val key = if (spec.changes != null) "progress.copy.changed" else "progress.copy"
+        val result = run(CfcBundle.message(key), spec, onTooLarge = { request, limit -> offerAlternatives(spec, request, limit) }) { request, listener ->
             CfcService.getInstance().generator.render(request, limit, listener)
         } ?: return@launchExclusively
         ClipboardWriter.write(result.document.orEmpty())
-        notifier.copied(result)
+        // What a budget left out is listed by a preview of the tool window. (The changed files of a root are not
+        // a source the tool window has.)
+        notifier.copied(result, narrow = if (spec.changes == null) ({ notifier.narrow(narrowable(spec)) }) else null)
     }
 
     /**
@@ -66,11 +70,16 @@ class LlmContextService(private val project: Project, private val coroutineScope
         } catch (_: CfcException) {
             null
         }
-        // Narrowing down happens in the tool window: it is given the files of this request, unless it made the
-        // request itself and has them (and its filters) already.
-        val files = (spec.source as? ContextSource.Selection)?.files?.takeUnless { spec.fromToolWindow }
-        notifier.tooLargeForClipboard(limit, estimated, spec.filters.format, files) { file -> saveToFile(spec, file) }
+        notifier.tooLargeForClipboard(limit, estimated, spec.filters.format, narrowable(spec)) { file -> saveToFile(spec, file) }
     }
+
+    /**
+     * What the tool window is given for narrowing a document down: the files of the request,
+     * unless the tool window made the request itself and has them (and its filters) already, or
+     * the request was for the changed files of a root, which are no selection.
+     */
+    private fun narrowable(spec: ContextSpec): List<VirtualFile>? =
+        (spec.source as? ContextSource.Selection)?.files?.takeUnless { spec.fromToolWindow || spec.changes != null }
 
     /** Generates the document into [file]. A file has no size limit. */
     fun saveToFile(spec: ContextSpec, file: Path): Job = launchExclusively {
@@ -137,10 +146,11 @@ class LlmContextService(private val project: Project, private val coroutineScope
                     }
                     RequestResolution.NothingSelected -> null.also { notifier.nothingSelected() }
                     is RequestResolution.SeveralRoots -> null.also { notifier.severalRoots(resolution.roots) }
+                    RequestResolution.ChangesUnsupported -> null.also { notifier.changesUnsupported() }
                 }
             }
         } catch (e: NothingToEmbedException) {
-            notifier.nothingToEmbed(e.emptyDirectories, e.ignoreFilesAbove)
+            notifier.nothingToEmbed(e.emptyDirectories, e.ignoreFilesAbove, e.tokenBudget, e.changed)
         } catch (e: CfcException) {
             notifier.failed(e)
         }

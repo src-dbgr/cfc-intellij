@@ -7,6 +7,7 @@ import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcOptions
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.FileEntry
@@ -33,6 +34,16 @@ data class ContextRequest(
      * which is right for every cfc.
      */
     val capabilities: CfcCapabilities = CfcCapabilities(CfcCapabilities.REQUIRED),
+    /**
+     * Take only the files of the scope that have changed, as git tells them; `null` is all of
+     * them. Only for a cfc that can ([CfcCapabilities.changed]): whoever makes the request has asked.
+     */
+    val changed: ChangedFiles? = null,
+    /**
+     * Fit the document into this many tokens; `null` is no budget. Only for a cfc that can
+     * ([CfcCapabilities.tokenBudget]).
+     */
+    val tokenBudget: Long? = null,
 )
 
 typealias ProgressListener = (ProgressEvent) -> Unit
@@ -54,6 +65,10 @@ class NothingToEmbedException(
      * there is nothing: absolute paths.
      */
     val ignoreFilesAbove: List<String> = emptyList(),
+    /** The budget of tokens, if there are files and not one of them fits into it: that is then why there is nothing. */
+    val tokenBudget: Long? = null,
+    /** What was asked for, if the run was one of the changed files and nothing has changed. */
+    val changed: ChangedFiles? = null,
 ) : Exception("No file to embed")
 
 /**
@@ -91,7 +106,7 @@ class ContextGenerator(private val client: CfcClient) {
         if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
         // Whether the document holds anything shows in the document: it is in memory and is simply not handed out.
         val result = concat(resolved.options, ConcatDestination.InResult, maxOutputBytes, skippedFiles(), onProgress)
-        if (result.embeddedCount == 0) throw nothingToEmbed(result.files, result.warnings)
+        if (holdsNothing(request, result.embeddedCount, result.skippedCount)) throw nothingToEmbed(request, result)
         return result
     }
 
@@ -112,13 +127,16 @@ class ContextGenerator(private val client: CfcClient) {
         if (resolved.selectsFiles == false) throw NothingToEmbedException(resolved.emptyDirectories)
         val replaces = withContext(Dispatchers.IO) { Files.exists(file) }
         if (replaces && resolved.selectsFiles == null) {
+            // With a budget the plan reads the files, as the run does: it is the plan of exactly that run.
             val plan = client.plan(resolved.options, FileFilter.first(MAX_LISTED_FILES) { it.skipped?.reason == SkipReason.IGNORED }, onProgress)
-            if (plan.selectedCount == 0) throw nothingToEmbed(plan.files, plan.warnings)
+            if (holdsNothing(request, plan.selectedCount, plan.leftOutCount)) {
+                throw nothingToEmbed(request, plan.files, plan.warnings, plan.tokenBudget.takeIf { plan.overBudgetCount > 0 })
+            }
         }
         val result = concat(resolved.options, ConcatDestination.ToFile(file), null, skippedFiles(), onProgress)
-        if (!replaces && result.embeddedCount == 0) {
+        if (!replaces && holdsNothing(request, result.embeddedCount, result.skippedCount)) {
             withContext(Dispatchers.IO) { Files.deleteIfExists(file) }
-            throw nothingToEmbed(result.files, result.warnings)
+            throw nothingToEmbed(request, result)
         }
         return result
     }
@@ -141,11 +159,31 @@ class ContextGenerator(private val client: CfcClient) {
 
     private suspend fun resolve(request: ContextRequest, onProgress: ProgressListener?): Resolved {
         val filters = request.filters.copy(ignorePatterns = (request.alwaysIgnore + request.filters.ignorePatterns).distinct())
-        return when (val scope = request.scope) {
+        val resolved = when (val scope = request.scope) {
             is ContextScope.Directory -> Resolved(CfcOptions(scope.root, files = null, filters), selectsFiles = null)
             is ContextScope.Selection -> resolveSelection(scope, filters, request.capabilities, onProgress)
         }
+        // What narrows the run of a scope down, whatever the scope is: added last, so that a plan that only
+        // resolves the folders of a selection (above) lists every file below them, changed or not, fitting or not.
+        return Resolved(
+            resolved.options.copy(changed = request.changed, tokenBudget = request.tokenBudget),
+            // Files that are known to be selected may still not have changed.
+            selectsFiles = resolved.selectsFiles.takeIf { it == false || request.changed == null },
+            emptyDirectories = resolved.emptyDirectories,
+        )
     }
+
+    /**
+     * Whether a document would hold nothing worth having. That is one without the content of any
+     * file; but a document of the changed files says what has changed (its list of the changes, and
+     * the diff) also where it holds no file as it is now: all that changed was deleted, or is
+     * binary, or did not fit a budget. Such a document holds nothing only if nothing has changed.
+     *
+     * @param inDocument the files with their content in the document
+     * @param leftOut the files that pass the filters and whose content is not in it
+     */
+    private fun holdsNothing(request: ContextRequest, inDocument: Int, leftOut: Int): Boolean =
+        if (request.changed != null) inDocument + leftOut == 0 else inDocument == 0
 
     /**
      * A selection is a list of paths for cfc, and a tree of its own.
@@ -215,10 +253,16 @@ class ContextGenerator(private val client: CfcClient) {
      * list (as the document would show them), and the ignore files above the root that hide
      * everything.
      */
-    private fun nothingToEmbed(files: List<FileEntry>, warnings: List<CfcWarning>) = NothingToEmbedException(
-        emptyDirectories = files.filter { it.skipped?.reason == SkipReason.IGNORED }.map { it.displayPath },
-        ignoreFilesAbove = warnings.filter { it.kind == WarningKind.IGNORED_FROM_ABOVE }.mapNotNull { it.path },
-    )
+    private fun nothingToEmbed(request: ContextRequest, files: List<FileEntry>, warnings: List<CfcWarning>, tokenBudget: Long?) =
+        NothingToEmbedException(
+            emptyDirectories = files.filter { it.skipped?.reason == SkipReason.IGNORED }.map { it.displayPath },
+            ignoreFilesAbove = warnings.filter { it.kind == WarningKind.IGNORED_FROM_ABOVE }.mapNotNull { it.path },
+            tokenBudget = tokenBudget,
+            changed = request.changed,
+        )
+
+    private fun nothingToEmbed(request: ContextRequest, result: ConcatResult) =
+        nothingToEmbed(request, result.files, result.warnings, result.tokenBudget.takeIf { result.overBudgetCount > 0 })
 
     /** The files a notification names: those whose content is not in the document. */
     private fun skippedFiles(): FileFilter = FileFilter.first(MAX_LISTED_FILES) { it.skipped != null }

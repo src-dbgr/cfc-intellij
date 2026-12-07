@@ -16,6 +16,7 @@ import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.context.ListText
 import io.github.srcdbgr.cfc.context.SizeText
+import io.github.srcdbgr.cfc.context.TokenText
 import io.github.srcdbgr.cfc.presentation.FormatNames
 import kotlin.reflect.KMutableProperty0
 
@@ -31,6 +32,17 @@ fun Row.sizeField(get: () -> Long, set: (Long) -> Unit, whenEmpty: Long = 0): Ce
     return textField()
         .columns(COLUMNS_SHORT)
         .bindText({ get().takeIf { it != whenEmpty }?.let(SizeText::format).orEmpty() }, { set(SizeText.parse(it) ?: whenEmpty) })
+        .validationOnInput { error(it.text) }
+        .validationOnApply { error(it.text) }
+}
+
+/** A field for a number of tokens (`100k`, `1M`); empty, or 0, is none. Invalid text is refused when it is typed and when it is applied. */
+fun Row.tokenField(get: () -> Long?, set: (Long?) -> Unit): Cell<JBTextField> {
+    fun error(text: String): ValidationInfo? =
+        if (text.isBlank() || TokenText.parse(text) != null) null else ValidationInfo(CfcBundle.message("validation.tokens"))
+    return textField()
+        .columns(COLUMNS_SHORT)
+        .bindText({ get()?.let(TokenText::format).orEmpty() }, { set(TokenText.parse(it)?.takeIf { tokens -> tokens > 0 }) })
         .validationOnInput { error(it.text) }
         .validationOnApply { error(it.text) }
 }

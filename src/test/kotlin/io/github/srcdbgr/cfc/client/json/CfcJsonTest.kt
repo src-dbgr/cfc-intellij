@@ -8,8 +8,10 @@ import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangeKind
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import io.github.srcdbgr.cfc.client.model.ConcatResult
+import io.github.srcdbgr.cfc.client.model.FileChange
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
@@ -165,6 +167,9 @@ class CfcJsonTest {
             CfcErrorKind.OUTSIDE_PROJECT to "error-outside-project.json",
             CfcErrorKind.NOT_A_FILE to "error-not-a-file.json",
             CfcErrorKind.OUTPUT_TOO_LARGE to "error-output-too-large.json",
+            CfcErrorKind.TOKEN_BUDGET_TOO_SMALL to "error-token-budget-too-small.json",
+            CfcErrorKind.INVALID_REVISION to "error-invalid-revision.json",
+            CfcErrorKind.GIT to "error-git.json",
             CfcErrorKind.CANCELLED to "error-cancelled.json",
             CfcErrorKind.IO to "error-io.json",
             CfcErrorKind.WRITE to "error-write.json",
@@ -469,5 +474,147 @@ class CfcJsonTest {
         assertFalse(Fixtures.text("plan.json").contains("warnings"))
         assertEquals(emptyList<CfcWarning>(), result(plan, "plan.json").warnings)
         assertEquals(emptyList<CfcWarning>(), result(plan, "next-plan-directories.json").warnings)
+    }
+    // --- the changed files and a budget of tokens (captured from cfc 0.8.0: capture.sh --changes) ---
+
+    @Test
+    fun `the abilities of cfc 0_8_0 are in the features, and no cfc before has them`() {
+        val capabilities = result(CfcCommand.Version, "changes-version.json").capabilities
+
+        assertTrue(capabilities.changed)
+        assertTrue(capabilities.tokenBudget)
+        assertEquals(emptySet<String>(), capabilities.missingRequired)
+        listOf("version.json", "next-version.json").forEach { earlier ->
+            result(CfcCommand.Version, earlier).capabilities.let {
+                assertFalse(earlier, it.changed)
+                assertFalse(earlier, it.tokenBudget)
+            }
+        }
+    }
+
+    @Test
+    fun `a run of the changed files says what became of each file`() {
+        val run = result(concat, "changed-concat.json")
+
+        assertEquals(
+            mapOf(
+                "docs/guide.md" to FileChange(ChangeKind.DELETED, "deleted"),
+                "src/added.rs" to FileChange(ChangeKind.ADDED, "added"),
+                "src/main.rs" to FileChange(ChangeKind.MODIFIED, "modified"),
+                "src/new.rs" to FileChange(ChangeKind.UNTRACKED, "untracked"),
+                "src/sub/b.txt" to FileChange(ChangeKind.RENAMED, "renamed", from = "src/sub/a.txt"),
+            ),
+            run.files.associate { it.relativePath to it.change },
+        )
+        assertEquals(run.files.map { it.change }, result(plan, "changed-plan.json").files.map { it.change })
+    }
+
+    @Test
+    fun `a deleted file has no content, no size and no block, and counts as skipped`() {
+        val run = result(concat, "changed-concat.json")
+
+        val deleted = run.skippedFiles.single()
+        assertEquals("docs/guide.md", deleted.relativePath)
+        assertEquals(Skipped(SkipReason.DELETED, "deleted"), deleted.skipped)
+        assertNull(deleted.size)
+        assertFalse(deleted.inDocument)
+        assertEquals(4, run.embeddedCount)
+        assertEquals(1, run.skippedCount)
+        assertEquals(1, result(plan, "changed-plan.json").leftOutCount)
+    }
+
+    @Test
+    fun `no other run says anything of a change`() {
+        assertEquals(listOf(null), result(concat, "concat-file.json").files.map { it.change }.distinct())
+        assertEquals(listOf(null), result(plan, "plan.json").files.map { it.change }.distinct())
+    }
+
+    @Test
+    fun `a run with a budget names the budget, has counted the tokens, and lists what did not fit`() {
+        val run = result(concat, "budget-concat.json")
+
+        assertEquals(150L, run.tokenBudget)
+        assertEquals(TokenCount("cl100k_base", 141), run.tokens)
+        assertEquals(listOf("big.txt", "src/sub/a.txt"), run.files.filter { it.skipped?.reason == SkipReason.OVER_BUDGET }.map { it.relativePath })
+        assertEquals(2, run.overBudgetCount)
+        run.files.filter { it.skipped?.reason == SkipReason.OVER_BUDGET }.forEach { file ->
+            assertEquals(Skipped(SkipReason.OVER_BUDGET, "over_budget"), file.skipped)
+            assertFalse(file.inDocument)
+        }
+        // What is left out for another reason keeps its reason, and both count as skipped.
+        assertEquals(SkipReason.BINARY, run.files.single { it.relativePath == "logo.png" }.skipped?.reason)
+        assertEquals(3, run.skippedCount)
+    }
+
+    @Test
+    fun `a plan with a budget has read the files, and says what the run will say`() {
+        val plan = result(plan, "budget-plan.json")
+        val run = result(concat, "budget-concat.json")
+
+        assertEquals(150L, plan.tokenBudget)
+        assertEquals(run.tokens, plan.tokens)
+        assertEquals(run.bytes, plan.estimatedBytes)
+        assertEquals(2, plan.overBudgetCount)
+        assertEquals(run.files, plan.files)
+    }
+
+    @Test
+    fun `a run without a budget has none, and a plan without one has counted no tokens`() {
+        result(concat, "concat-file.json").let {
+            assertNull(it.tokenBudget)
+            assertEquals(0, it.overBudgetCount)
+        }
+        result(plan, "plan.json").let {
+            assertNull(it.tokenBudget)
+            assertNull(it.tokens)
+            assertEquals(0, it.overBudgetCount)
+        }
+    }
+
+    @Test
+    fun `how many files did not fit is counted over all of them, whatever the caller keeps`() {
+        val keepsNothing = (CfcJson.parseOutput(concat, Fixtures.text("budget-concat.json")) { false } as CfcOutput.Success).result
+
+        assertEquals(emptyList<FileEntry>(), keepsNothing.files)
+        assertEquals(2, keepsNothing.overBudgetCount)
+    }
+
+    @Test
+    fun `a budget that is too small names the budget and what the document takes without a file`() {
+        val error = error("error-token-budget-too-small.json")
+
+        assertEquals(5L, error.tokenBudget)
+        assertEquals(40L, error.tokensNeeded)
+        assertNull(error.limit)
+        // And no other failure has the two.
+        error("error-output-too-large.json").let {
+            assertNull(it.tokenBudget)
+            assertNull(it.tokensNeeded)
+        }
+    }
+
+    @Test
+    fun `git that cannot tell names the root, and a revision that is none is told in the message`() {
+        assertEquals("/work/project", error("error-git.json").path)
+        assertTrue(error("error-invalid-revision.json").message.contains("no-such-branch"))
+    }
+
+    @Test
+    fun `a kind of change that was added is something else, and fields that were added to a change are passed over`() {
+        val later = Fixtures.text("changed-concat.json")
+            .replace("{\"kind\":\"modified\"}", "{\"kind\":\"type_changed\",\"mode\":\"120000\",\"more\":{\"a\":[1]}}")
+
+        val change = (CfcJson.parseOutput(concat, later) as CfcOutput.Success).result.files.single { it.relativePath == "src/main.rs" }.change
+
+        assertEquals(FileChange(ChangeKind.OTHER, "type_changed"), change)
+    }
+
+    @Test
+    fun `a change without its kind is a protocol failure that names the field`() {
+        val broken = Fixtures.text("changed-concat.json").replace("{\"kind\":\"modified\"}", "{}")
+
+        val failure = assertThrows(CfcProtocolException::class.java) { CfcJson.parseOutput(concat, broken) }
+
+        assertTrue(failure.message, failure.message!!.contains("'kind'"))
     }
 }
