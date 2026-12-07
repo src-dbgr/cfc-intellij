@@ -27,7 +27,15 @@ class CachingBinaryProvider(
     private class Entry(val customPath: String, val fingerprint: Fingerprint, val binary: VerifiedBinary)
 
     private val mutex = Mutex()
+    @Volatile
     private var cached: Entry? = null
+
+    /**
+     * The executable as it was last verified, if that was for the path the settings hold now;
+     * `null` if none was verified yet. Nothing is asked and the disk is not read: it is for a place
+     * that cannot wait for an answer (whether an action is enabled). A run goes by [binary].
+     */
+    fun known(): VerifiedBinary? = cached?.takeIf { it.customPath == customPath().trim() }?.binary
 
     override suspend fun binary(): VerifiedBinary = mutex.withLock {
         val wanted = customPath().trim()

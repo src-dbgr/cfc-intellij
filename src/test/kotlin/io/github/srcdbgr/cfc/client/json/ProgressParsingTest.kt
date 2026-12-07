@@ -80,4 +80,11 @@ class ProgressParsingTest {
 
         assertEquals(ProgressEvent.File(1, 2, "p/a", 3, null), CfcJson.parseProgressLine(line))
     }
+    @Test
+    fun `the fitting of the files into a budget comes before the files of the document`() {
+        val events = events("progress-budget.ndjson")
+
+        assertEquals(ProgressEvent.Fit(offered = 5, total = 5, taken = 3), events.first())
+        assertEquals(listOf(1, 2, 3), events.drop(1).map { (it as ProgressEvent.File).index })
+    }
 }

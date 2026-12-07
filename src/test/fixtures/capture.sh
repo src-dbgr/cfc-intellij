@@ -4,10 +4,13 @@
 #   src/test/fixtures/capture.sh [path/to/cfc]          (default: cfc on the PATH)
 #   src/test/fixtures/capture.sh --next path/to/cfc     only the fixtures of the abilities that came
 #                                                       after cfc 0.6.0, from a cfc that has them
+#   src/test/fixtures/capture.sh --changes path/to/cfc  only the fixtures of the changed files and of
+#                                                       the budget of tokens (cfc 0.8.0); needs git
 #
 # The fixtures of the first form are those of cfc 0.6.0 and stay that: they are what the oldest cfc
 # the plugin works with writes. The second form adds what a later cfc writes on top (directories in
-# the list of files, the skip reason "ignored") and touches none of the others.
+# the list of files, the skip reason "ignored") and touches none of the others; so does the third
+# (the changes git tells, the files that fit a budget, and the failures of the two).
 #
 # Every file is what cfc wrote, byte for byte, with one substitution: the temporary directory the
 # sample project lived in is replaced by /work, so that the fixtures do not depend on the machine.
@@ -15,7 +18,9 @@
 set -euo pipefail
 
 NEXT=false
+CHANGES=false
 if [ "${1:-}" = "--next" ]; then NEXT=true; shift; fi
+if [ "${1:-}" = "--changes" ]; then CHANGES=true; shift; fi
 CFC="${1:-cfc}"
 OUT="$(cd "$(dirname "$0")/../resources/fixtures" && pwd)"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -63,6 +68,33 @@ if $NEXT; then
   printf 'fn main() {}\n' > "$WORK/above/inner/src/main.rs"
   save next-plan-ignored-from-above.json 1 "$CFC" plan "$WORK/above/inner" --json
   save next-concat-ignored-from-above.json 1 "$CFC" concat "$WORK/above/inner" --json --no-tree "${T[@]}"
+  exit 0
+fi
+
+if $CHANGES; then
+  for feature in changed token_budget; do
+    "$CFC" version --json | grep -q "\"$feature\"" || { echo "$CFC lacks the feature $feature" >&2; exit 1; }
+  done
+  save changes-version.json 1 "$CFC" version --json
+  # A budget, in a project without a repository: the smallest files fit, the others are over it.
+  save budget-concat.json 1 "$CFC" concat "$P" --json --token-budget 150 "${T[@]}"
+  save budget-plan.json 1 "$CFC" plan "$P" --json --token-budget 150 "${T[@]}"
+  save progress-budget.ndjson 2 "$CFC" concat "$P" --json --progress --token-budget 150 "${T[@]}"
+  save error-token-budget-too-small.json 1 "$CFC" concat "$P" --json --token-budget 5 "${T[@]}"
+  save error-git.json 1 "$CFC" concat "$P" --json --changed
+  # A repository with one commit, and then one change of every kind.
+  git -C "$P" init -q -b main
+  git -C "$P" -c user.name=capture -c user.email=capture@example.com add .
+  git -C "$P" -c user.name=capture -c user.email=capture@example.com commit -q -m "the first commit"
+  printf 'fn main() { println!("changed"); }\n' > "$P/src/main.rs"
+  git -C "$P" mv src/sub/a.txt src/sub/b.txt
+  rm "$P/docs/guide.md"
+  printf 'new\n' > "$P/src/new.rs"
+  printf 'added\n' > "$P/src/added.rs"
+  git -C "$P" add src/added.rs
+  save changed-concat.json 1 "$CFC" concat "$P" --json --changed --diff --tokens "${T[@]}"
+  save changed-plan.json 1 "$CFC" plan "$P" --json --changed --since main
+  save error-invalid-revision.json 1 "$CFC" concat "$P" --json --changed --since no-such-branch
   exit 0
 fi
 

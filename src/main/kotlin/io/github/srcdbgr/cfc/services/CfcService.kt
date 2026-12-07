@@ -12,9 +12,13 @@ import io.github.srcdbgr.cfc.client.binary.CfcBinaryVerifier
 import io.github.srcdbgr.cfc.client.binary.HostPlatform
 import io.github.srcdbgr.cfc.client.binary.VerifiedBinary
 import io.github.srcdbgr.cfc.client.exec.CfcExecutor
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
+import io.github.srcdbgr.cfc.client.model.CfcException
 import io.github.srcdbgr.cfc.client.process.PlatformProcessRunner
 import io.github.srcdbgr.cfc.context.ContextGenerator
 import io.github.srcdbgr.cfc.settings.CfcSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.nio.file.Path
 
 /**
@@ -23,7 +27,7 @@ import java.nio.file.Path
  * say). One per application, as there is one cfc executable for all projects.
  */
 @Service(Service.Level.APP)
-class CfcService {
+class CfcService(private val coroutineScope: CoroutineScope) {
     /** The cfc the plugin was built with. */
     val bundle: BundleManifest = BundleManifest.load()
 
@@ -42,6 +46,27 @@ class CfcService {
     val client: CfcClient = CfcClient(binaries, executor)
 
     val generator: ContextGenerator = ContextGenerator(client)
+
+    /**
+     * What the cfc in use can do, as far as that is known without asking it: for whoever cannot
+     * wait for a process. `null` until the executable has answered once (a run, or
+     * [learnCapabilities]); nothing is asked here.
+     */
+    fun knownCapabilities(): CfcCapabilities? = binaries.known()?.capabilities
+
+    /**
+     * Asks the cfc in use what it can do, off the caller's thread, and tells [then] on a background
+     * thread. An executable that cannot be used tells nothing.
+     */
+    fun learnCapabilities(then: (CfcCapabilities) -> Unit) {
+        coroutineScope.launch {
+            try {
+                then(client.capabilities())
+            } catch (_: CfcException) {
+                // Nothing is known, and nothing is said here: whoever runs cfc is told why it cannot be run.
+            }
+        }
+    }
 
     /**
      * Resolves and verifies the executable for a path as the settings would hold it, without

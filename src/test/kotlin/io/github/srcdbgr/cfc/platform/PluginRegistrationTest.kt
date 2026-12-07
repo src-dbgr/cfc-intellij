@@ -12,6 +12,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.CfcIcons
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction
+import io.github.srcdbgr.cfc.actions.CopyChangedAsLlmContextAction
+import io.github.srcdbgr.cfc.actions.CopyChangedSinceAsLlmContextAction
 import io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction
 import io.github.srcdbgr.cfc.notification.UserPrompts
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
@@ -39,6 +41,28 @@ class PluginRegistrationTest : BasePlatformTestCase() {
         val menu = ActionManager.getInstance().getAction("ProjectViewPopupMenu") as DefaultActionGroup
 
         assertTrue(menu.getChildActionsOrStubs().contains(group))
+    }
+
+    fun `test the actions on the changed files are registered with their texts, in the Project view and in the editor`() {
+        val actions = ActionManager.getInstance()
+        val changed = actions.getAction("io.github.srcdbgr.cfc.CopyChangedAsLlmContext")
+        val since = actions.getAction("io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext")
+
+        assertInstanceOf(changed, CopyChangedAsLlmContextAction::class.java)
+        assertInstanceOf(since, CopyChangedSinceAsLlmContextAction::class.java)
+        assertEquals("Copy Changed Files as LLM Context", changed.templatePresentation.text)
+        // It asks for something before it runs, and says so with its dots.
+        assertEquals("Copy Changes Since… as LLM Context", since.templatePresentation.text)
+        listOf(changed, since).forEach { assertFalse(it.templatePresentation.description.isNullOrBlank()) }
+
+        // By their ids: a group holds an action it has not been asked for yet as a stub.
+        fun ids(group: DefaultActionGroup) = group.getChildActionsOrStubs().mapNotNull(actions::getId)
+        val ours = listOf("io.github.srcdbgr.cfc.CopyChangedAsLlmContext", "io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext")
+        val projectView = actions.getAction("io.github.srcdbgr.cfc.ProjectViewGroup") as DefaultActionGroup
+        assertEquals(listOf("io.github.srcdbgr.cfc.CopyAsLlmContext", "io.github.srcdbgr.cfc.SaveLlmContextAs") + ours, ids(projectView))
+        val editorGroup = actions.getAction("io.github.srcdbgr.cfc.EditorGroup") as DefaultActionGroup
+        assertEquals(ours, ids(editorGroup))
+        assertTrue((actions.getAction("EditorPopupMenu") as DefaultActionGroup).getChildActionsOrStubs().contains(editorGroup))
     }
 
     fun `test the tool window is registered`() {
@@ -120,8 +144,12 @@ class PluginRegistrationTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Save has no shortcut of its own`() {
+    fun `test Save and the actions on the changed files have no shortcut of their own`() {
         // No combination of this kind is free in every default keymap for a second action; it is left to the user.
-        assertEquals(0, keymap("\$default").getShortcuts("io.github.srcdbgr.cfc.SaveLlmContextAs").size)
+        listOf("SaveLlmContextAs", "CopyChangedAsLlmContext", "CopyChangedSinceAsLlmContext").forEach { action ->
+            listOf("\$default", "Mac OS X", "Mac OS X 10.5+").forEach { name ->
+                assertEquals("$action in $name", 0, keymap(name).getShortcuts("io.github.srcdbgr.cfc.$action").size)
+            }
+        }
     }
 }

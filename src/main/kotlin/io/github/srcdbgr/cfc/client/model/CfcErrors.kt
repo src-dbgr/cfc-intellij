@@ -7,6 +7,15 @@ enum class CfcErrorKind(val wireName: String?) {
     OUTSIDE_PROJECT("outside_project"),
     NOT_A_FILE("not_a_file"),
     OUTPUT_TOO_LARGE("output_too_large"),
+
+    /** The document does not fit the budget of tokens even without a file: its header, its tree, the changes and their diff take more. */
+    TOKEN_BUDGET_TOO_SMALL("token_budget_too_small"),
+
+    /** The revision the changes were to be told from names no commit they can be told from. */
+    INVALID_REVISION("invalid_revision"),
+
+    /** Git could not tell what has changed: it is not installed, the root lies in no repository, or it failed. */
+    GIT("git"),
     CANCELLED("cancelled"),
     IO("io"),
     WRITE("write"),
@@ -37,6 +46,10 @@ data class CfcError(
     val pattern: String? = null,
     /** Only for [CfcErrorKind.OUTPUT_TOO_LARGE]: the limit in bytes. */
     val limit: Long? = null,
+    /** Only for [CfcErrorKind.TOKEN_BUDGET_TOO_SMALL]: the budget in tokens. */
+    val tokenBudget: Long? = null,
+    /** Only for [CfcErrorKind.TOKEN_BUDGET_TOO_SMALL]: the tokens the document takes before its first file. */
+    val tokensNeeded: Long? = null,
 )
 
 /** Every failure of the cfc client. Cancellation is not one: it is a `CancellationException`. */

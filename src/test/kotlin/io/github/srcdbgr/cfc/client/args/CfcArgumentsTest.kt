@@ -4,6 +4,7 @@ import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcOptions
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.ConcatDestination
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -163,5 +164,51 @@ class CfcArgumentsTest {
     @Test
     fun `version`() {
         assertEquals(listOf("version", "--json"), CfcArguments.of(CfcCommand.Version).arguments)
+    }
+    // --- the changed files, and a budget of tokens (cfc 0.8.0) ------------------------------------
+
+    @Test
+    fun `the changed files are asked for with one option, and nothing is said of a diff or a revision nobody wants`() {
+        val arguments = CfcArguments.of(CfcCommand.Plan(defaults.copy(changed = ChangedFiles()))).arguments
+
+        assertEquals(listOf("plan", "--json", "--format=plain", "--changed", "--", rootArgument), arguments)
+    }
+
+    @Test
+    fun `the revision the changes are told from and the diff come with the changed files`() {
+        val arguments = CfcArguments.of(CfcCommand.Plan(defaults.copy(changed = ChangedFiles(since = "origin/main", diff = true)))).arguments
+
+        assertEquals(listOf("--changed", "--since=origin/main", "--diff"), arguments.subList(3, 6))
+    }
+
+    @Test
+    fun `a revision that begins with a dash stays the value of its option`() {
+        val arguments = CfcArguments.of(CfcCommand.Plan(defaults.copy(changed = ChangedFiles(since = "--output=/etc/passwd")))).arguments
+
+        assertTrue("--since=--output=/etc/passwd" in arguments)
+        assertFalse(arguments.any { it.startsWith("--output") })
+    }
+
+    @Test
+    fun `a budget of tokens is a number of tokens, for a plan and for a run`() {
+        val budget = defaults.copy(tokenBudget = 100_000)
+
+        assertTrue("--token-budget=100000" in CfcArguments.of(CfcCommand.Plan(budget)).arguments)
+        assertTrue("--token-budget=100000" in CfcArguments.of(CfcCommand.Concat(budget, ConcatDestination.Measure)).arguments)
+    }
+
+    @Test
+    fun `without them a run is the run it was before cfc could, for a cfc that cannot`() {
+        val arguments = CfcArguments.of(CfcCommand.Concat(defaults, ConcatDestination.InResult, countTokens = true)).arguments
+
+        assertFalse(arguments.any { it.startsWith("--changed") || it.startsWith("--since") || it == "--diff" || it.startsWith("--token-budget") })
+    }
+
+    @Test
+    fun `the changed files of a selection are the selection on standard input and the option`() {
+        val invocation = CfcArguments.of(CfcCommand.Plan(defaults.copy(files = listOf("src"), changed = ChangedFiles(), tokenBudget = 2000)))
+
+        assertEquals(listOf("--changed", "--token-budget=2000", "--files-from=-", "--null", "--", rootArgument), invocation.arguments.drop(3))
+        assertArrayEquals("src\u0000".toByteArray(), invocation.stdin)
     }
 }
