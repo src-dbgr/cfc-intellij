@@ -617,4 +617,13 @@ class CfcJsonTest {
 
         assertTrue(failure.message, failure.message!!.contains("'kind'"))
     }
+    @Test
+    fun `how many changed files were deleted is counted over all of them, whatever the caller keeps`() {
+        val keepsNothing = (CfcJson.parseOutput(concat, Fixtures.text("changed-concat.json")) { false } as CfcOutput.Success).result
+
+        assertEquals(emptyList<FileEntry>(), keepsNothing.files)
+        assertEquals(1, keepsNothing.deletedCount)
+        assertEquals(0, keepsNothing.overBudgetCount)
+        assertEquals(0, result(concat, "budget-concat.json").deletedCount)
+    }
 }

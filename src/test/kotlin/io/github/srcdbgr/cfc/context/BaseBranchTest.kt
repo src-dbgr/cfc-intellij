@@ -245,4 +245,15 @@ class BaseBranchTest {
 
         assertEquals("origin/trunk", BaseBranch().suggestInTime(repository))
     }
+    @Test
+    fun `a name with a character that does not show as it is, is no name to suggest`() {
+        // A change of the writing direction, characters of no width, a byte order mark, a soft hyphen, what was no text.
+        listOf("\u202E", "\u2066", "\u200B", "\u200D", "\u2060", "\uFEFF", "\u00AD", "\uFFFD").forEach { unseen ->
+            assertFalse(BaseBranch.isBranchName("ma${unseen}in"))
+            write(".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/ma${unseen}in\n")
+            assertEquals("U+%04X".format(unseen[0].code), BaseBranch.FALLBACK, suggestion())
+        }
+        write(".git/refs/heads/master", "0123456789012345678901234567890123456789\n")
+        assertEquals("master", suggestion())
+    }
 }

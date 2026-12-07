@@ -281,8 +281,12 @@ class ContextGenerator(private val client: CfcClient) {
     private fun nothingToEmbed(request: ContextRequest, result: ConcatResult) =
         nothingToEmbed(request, result.files, result.warnings, result.tokenBudget.takeIf { result.overBudgetCount > 0 })
 
-    /** The files a notification names: those whose content is not in the document. */
-    private fun skippedFiles(): FileFilter = FileFilter.first(MAX_LISTED_FILES) { it.skipped != null }
+    /**
+     * The files a notification names: those whose content is not in the document. Not those a
+     * budget of tokens left out: they may be most of a project, they are said as a number (which
+     * the result has of all of them), and they are not to take the places of the files that are named.
+     */
+    private fun skippedFiles(): FileFilter = FileFilter.first(MAX_LISTED_FILES) { it.skipped != null && it.skipped.reason != SkipReason.OVER_BUDGET }
 
     companion object {
         /** How many files a result holds for showing; the counts of a result are those of all files. */

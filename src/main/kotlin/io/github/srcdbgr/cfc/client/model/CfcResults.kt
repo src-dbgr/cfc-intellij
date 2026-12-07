@@ -135,6 +135,8 @@ data class ConcatResult(
     val tokenBudget: Long? = null,
     /** How many files were left out because they did not fit the budget: of all files, whatever the [FileFilter] kept. */
     val overBudgetCount: Int = 0,
+    /** How many of the changed files were deleted and so have no content: of all files, whatever the [FileFilter] kept. */
+    val deletedCount: Int = 0,
 ) {
     /** Those of [files] whose content is not in the document, with their reason. */
     val skippedFiles: List<FileEntry> get() = files.filter { it.skipped != null }

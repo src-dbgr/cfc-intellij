@@ -52,7 +52,7 @@ class PluginRegistrationTest : BasePlatformTestCase() {
         assertInstanceOf(since, CopyChangedSinceAsLlmContextAction::class.java)
         assertEquals("Copy Changed Files as LLM Context", changed.templatePresentation.text)
         // It asks for something before it runs, and says so with its dots.
-        assertEquals("Copy Changes Since…", since.templatePresentation.text)
+        assertEquals("Copy Changes Since… as LLM Context", since.templatePresentation.text)
         listOf(changed, since).forEach { assertFalse(it.templatePresentation.description.isNullOrBlank()) }
 
         // By their ids: a group holds an action it has not been asked for yet as a stub.

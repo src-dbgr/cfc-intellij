@@ -505,4 +505,13 @@ class ContextGeneratorTest {
 
         assertEquals(5185L, generator.estimate(wholeRoot))
     }
+    @Test
+    fun `the files a copy names are those that were skipped, not those a budget left out`() = runBlocking<Unit> {
+        concatOutput = Fixtures.text("budget-concat.json")
+
+        val copied = generator.render(wholeRoot.copy(tokenBudget = 150), maxOutputBytes = null)
+
+        assertEquals(listOf("logo.png"), copied.files.map { it.relativePath })
+        assertEquals("and how many it left out is known all the same", 2, copied.overBudgetCount)
+    }
 }
