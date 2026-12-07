@@ -6,6 +6,25 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+### Added
+
+- **Copy Changed Files as LLM Context**, in the context menu of the Project view and of the editor:
+  the files that differ from the last commit and the new ones, as git tells them, for the whole
+  project (or repository) of the file it is called at. A setting adds the unified diff.
+- **Copy Files Changed Since Branch as LLM Context…** asks for a branch, a tag or a commit and
+  copies what the work has changed since it left it, committed or not. It suggests the default
+  branch of the repository.
+- A **token budget** in the settings (as in `100k`; empty for none): Copy, Save and the tool window
+  then make the document of the files that fit, the important ones first. The notification says
+  how many files were left out, and the preview of the tool window lists them.
+- A budget that is too small for the document even without a file, a branch that does not exist
+  and a folder that is in no git repository are told as what they are.
+
+### Changed
+
+- Bundles `cfc` 0.8.0. With a `cfc` of your own that is older, the actions on the changed files
+  are disabled and the token budget is not applied, and both say so.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
