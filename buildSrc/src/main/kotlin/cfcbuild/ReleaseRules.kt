@@ -40,6 +40,34 @@ object ReleaseRules {
         )
     }
 
+    /**
+     * The versions that were released without a tag, and the commit each was released from. 0.1.0 was
+     * uploaded by hand, before the release workflow published anything; and it gets no tag afterwards
+     * either, as a tag `v*` starts that workflow, which would publish it a second time.
+     */
+    val UNTAGGED_RELEASES: Map<String, String> = mapOf("0.1.0" to "59f20436cef1a6012011d2b13194a4ac2da8a0d4")
+
+    /** What names the release of [version] in the repository: its tag `v<version>`, or its commit if it has none. */
+    fun releaseRef(version: String): String = UNTAGGED_RELEASES[version] ?: "v$version"
+
+    /**
+     * The link of a section of CHANGELOG.md: what has changed in that version, on the pages of the
+     * repository. The links are written anew whenever the changelog is patched, so this is where they
+     * are decided, not in the file.
+     *
+     * @param version the version of the section; not looked at for the section "Unreleased"
+     * @param previousVersion the version before it, if there is one
+     * @param unreleased whether the section is "Unreleased": what has changed since [previousVersion]
+     */
+    fun changelogLink(repositoryUrl: String, version: String?, previousVersion: String?, unreleased: Boolean): String {
+        val to = if (unreleased || version == null) "HEAD" else releaseRef(version)
+        return when {
+            previousVersion != null -> "$repositoryUrl/compare/${releaseRef(previousVersion)}...$to"
+            to == "HEAD" -> "$repositoryUrl/commits"
+            else -> "$repositoryUrl/commits/$to"
+        }
+    }
+
     /** Whether [version] is released as a pre-release. */
     fun isPreRelease(version: String): Boolean = channel(version) != STABLE_CHANNEL
 

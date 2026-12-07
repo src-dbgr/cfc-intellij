@@ -21,6 +21,43 @@ class ReleaseRulesTest {
         assertFalse(ReleaseRules.isPreRelease("0.1.0"))
     }
 
+    // --- the links of the changelog -------------------------------------------------------------
+
+    private val repository = "https://github.com/example/plugin"
+
+    @Test
+    fun `a version is named by its tag, and the one that was released without a tag by its commit`() {
+        assertEquals("v0.2.0", ReleaseRules.releaseRef("0.2.0"))
+        assertEquals("v1.0.0-rc.1", ReleaseRules.releaseRef("1.0.0-rc.1"))
+        assertEquals("59f20436cef1a6012011d2b13194a4ac2da8a0d4", ReleaseRules.releaseRef("0.1.0"))
+    }
+
+    @Test
+    fun `no link of the changelog needs a tag v0_1_0, which must never be made`() {
+        val links = listOf(
+            ReleaseRules.changelogLink(repository, "Unreleased", "0.1.0", unreleased = true),
+            ReleaseRules.changelogLink(repository, "0.1.0", null, unreleased = false),
+            ReleaseRules.changelogLink(repository, "0.2.0", "0.1.0", unreleased = false),
+        )
+
+        assertEquals(
+            listOf(
+                "$repository/compare/59f20436cef1a6012011d2b13194a4ac2da8a0d4...HEAD",
+                "$repository/commits/59f20436cef1a6012011d2b13194a4ac2da8a0d4",
+                "$repository/compare/59f20436cef1a6012011d2b13194a4ac2da8a0d4...v0.2.0",
+            ),
+            links,
+        )
+        assertFalse(links.any { "v0.1.0" in it })
+    }
+
+    @Test
+    fun `from the first tagged version on the links are those of the tags`() {
+        assertEquals("$repository/compare/v0.2.0...HEAD", ReleaseRules.changelogLink(repository, "Unreleased", "0.2.0", unreleased = true))
+        assertEquals("$repository/compare/v0.2.0...v0.3.0", ReleaseRules.changelogLink(repository, "0.3.0", "0.2.0", unreleased = false))
+        assertEquals("$repository/commits", ReleaseRules.changelogLink(repository, "Unreleased", null, unreleased = true))
+    }
+
     @Test
     fun `a beta and a release candidate go to the one pre-release channel`() {
         assertEquals("beta", ReleaseRules.channel("0.2.0-beta.1"))
