@@ -11,7 +11,7 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 - **Copy Changed Files as LLM Context**, in the context menu of the Project view and of the editor:
   the files that differ from the last commit and the new ones, as git tells them, for the whole
   project (or repository) of the file it is called at. A setting adds the unified diff.
-- **Copy Changes Since…** asks for a branch, a tag or a commit and copies what the work has
+- **Copy Changes Since… as LLM Context** asks for a branch, a tag or a commit and copies what the work has
   changed since it left it, committed or not. It suggests the default branch of the repository.
 - The two actions need git 2.30 or newer on the `PATH`. They have `cfc` start git, which runs the
   filters the repository configures; so they are disabled in a project that is not trusted.

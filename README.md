@@ -37,7 +37,7 @@ Select any files and folders, then:
   the changes (added, modified, renamed, deleted, untracked) before the files as they are now;
   with **Show the diff when copying changed files** in the settings it also holds the unified
   diff. A deleted file is named and has no content.
-- **Copy Changes Since…** asks for a branch, a tag or a commit, and
+- **Copy Changes Since… as LLM Context** asks for a branch, a tag or a commit, and
   copies what the work has changed since it left that revision (as `git diff main...` tells it),
   with what is not committed yet on top: what a review of the branch looks at. The dialog suggests
   the default branch of the repository (the one `origin/HEAD` names, else `main` or `master`).

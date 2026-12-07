@@ -30,6 +30,8 @@ import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.FileEntry
+import io.github.srcdbgr.cfc.client.model.Skipped
+import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.notification.CfcNotifier
@@ -353,6 +355,25 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals(listOf("No such branch, tag or commit", "Git cannot tell what changed"), notifications.map { it.title })
         assertTrue(notifications[0].content, notifications[0].content.contains("no-such-branch"))
         assertTrue(notifications.all { it.type == NotificationType.ERROR })
+    }
+
+    fun `test the numbers of a notification are those of all files, also where the result holds the names of a few`() {
+        fun skipped(name: String, reason: SkipReason) =
+            FileEntry("/p/$name", name, shown("p/$name"), null, inDocument = false, Skipped(reason, reason.wireName!!))
+        // A run whose result holds two of its files: 900 deleted ones, 50 that a budget left out, 3 skipped otherwise.
+        val result = ConcatResult(
+            root = "/p", format = "plain", output = null, bytes = 10, tokens = null, embeddedCount = 4, skippedCount = 953,
+            files = listOf(skipped("old.md", SkipReason.DELETED), skipped("logo.png", SkipReason.BINARY)),
+            warnings = emptyList(), document = null, tokenBudget = 100_000, overBudgetCount = 50, deletedCount = 900,
+        )
+
+        CfcNotifier(project, project.getService(UserPrompts::class.java)).copied(result, ChangedFiles())
+
+        val lines = notifications.single().content.split("<br>")
+        assertEquals("50 files left out to fit 100k tokens", lines[2])
+        assertEquals("Deleted 900: old.md, +899 more", lines[3])
+        // What a budget left out and what was deleted are not skipped a second time.
+        assertEquals("Skipped 3: logo.png (binary), +2 more", lines[4])
     }
 
     // --- a budget of tokens ----------------------------------------------------------------------

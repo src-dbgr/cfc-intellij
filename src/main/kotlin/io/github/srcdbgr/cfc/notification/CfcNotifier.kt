@@ -194,9 +194,12 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         if (budget != null && result.overBudgetCount > 0) {
             append("<br>").append(CfcBundle.message("budget.left.out", result.overBudgetCount, Presentation.tokens(budget)))
         }
-        val deleted = result.skippedFiles.filter { it.skipped?.reason == SkipReason.DELETED }.map { Presentation.fileName(it.displayPath) }
-        if (deleted.isNotEmpty()) append("<br>").append(CfcBundle.message("notification.summary.deleted", deleted.size, listed(deleted)))
-        val skippedCount = result.skippedCount - result.overBudgetCount - deleted.size
+        // The numbers are those of all files of the run; the names are of the files the result holds, which is not every one.
+        if (result.deletedCount > 0) {
+            val deleted = result.skippedFiles.filter { it.skipped?.reason == SkipReason.DELETED }.map { Presentation.fileName(it.displayPath) }
+            append("<br>").append(CfcBundle.message("notification.summary.deleted", result.deletedCount, listed(deleted, result.deletedCount)))
+        }
+        val skippedCount = result.skippedCount - result.overBudgetCount - result.deletedCount
         if (skippedCount > 0) {
             val named = result.skippedFiles.filter { it.skipped?.reason != SkipReason.OVER_BUDGET && it.skipped?.reason != SkipReason.DELETED }
                 .map { file -> Presentation.fileName(file.displayPath) + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }

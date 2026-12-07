@@ -138,8 +138,9 @@ object CfcJson {
      * The top level of an output: its small fields as a tree, its files as the filter kept them.
      *
      * @param overBudget how many of all its files did not fit a budget of tokens, kept or not
+     * @param deleted how many of all its files are changed files that were deleted, kept or not
      */
-    private class TopLevel(val scalars: JsonObject, val files: List<FileEntry>?, val overBudget: Int)
+    private class TopLevel(val scalars: JsonObject, val files: List<FileEntry>?, val overBudget: Int, val deleted: Int)
 
     /** The fields that are read; every other is skipped without being held. */
     private val SMALL_FIELDS = setOf(
@@ -154,6 +155,7 @@ object CfcJson {
         val scalars = JsonObject()
         var files: MutableList<FileEntry>? = null
         var overBudget = 0
+        var deleted = 0
         json.beginObject()
         while (json.hasNext()) {
             val name = json.nextName()
@@ -165,7 +167,11 @@ object CfcJson {
                         val entry = JsonParser.parseReader(json)
                         if (!entry.isJsonObject) throw CfcProtocolException("The field 'files' of the cfc output is not an array of objects")
                         fileEntry(entry.asJsonObject).let {
-                            if (it.skipped?.reason == SkipReason.OVER_BUDGET) overBudget++
+                            when (it.skipped?.reason) {
+                                SkipReason.OVER_BUDGET -> overBudget++
+                                SkipReason.DELETED -> deleted++
+                                else -> Unit
+                            }
                             if (keep.keep(it)) kept += it
                         }
                     }
@@ -183,7 +189,7 @@ object CfcJson {
         }
         json.endObject()
         checkSchemaVersion(scalars)
-        return TopLevel(scalars, files, overBudget)
+        return TopLevel(scalars, files, overBudget, deleted)
     }
 
     private fun checkSchemaVersion(fields: JsonObject) {
@@ -209,6 +215,7 @@ object CfcJson {
             document = stringOrNull("document"),
             tokenBudget = longOrNull("token_budget"),
             overBudgetCount = fields.overBudget,
+            deletedCount = fields.deleted,
         )
     }
 

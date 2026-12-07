@@ -139,13 +139,22 @@ class BaseBranch(private val repositories: RepositoryLocator = RepositoryLocator
          * Whether [name] could be the name of a branch, by the rules of `git check-ref-format`:
          * no control character, no blank, none of `~^:?*[\`, no `..`, no `@{`, no empty part, no
          * part that begins with a dot or ends with `.lock`, no dot at its end, and not `@`. On top
-         * of them: it does not begin with `-` (it would read as an option) and is of a length a
-         * person would give a branch.
+         * of them: it does not begin with `-` (it would read as an option), is of a length a
+         * person would give a branch, and holds no character that a field would not show as it is
+         * (git allows those; a suggestion somebody is to read and confirm does not).
          */
+        /**
+         * A character that does not show, or shows as another text than it is: the format
+         * characters of Unicode (those that turn the direction of writing, those of no width, the
+         * byte order mark), and the replacement character, which stands for bytes that were no text.
+         */
+        private fun isUnseen(character: Char): Boolean =
+            Character.getType(character) == Character.FORMAT.toInt() || character == '\uFFFD'
+
         fun isBranchName(name: String): Boolean =
             name.isNotEmpty() && name.length <= MAX_NAME_LENGTH && name != "@" &&
                 !name.startsWith("-") && !name.endsWith(".") && ".." !in name && "@{" !in name &&
-                name.none { it.code < 0x20 || it.code == 0x7f || it in FORBIDDEN } &&
+                name.none { it.code < 0x20 || it.code == 0x7f || it in FORBIDDEN || isUnseen(it) } &&
                 name.split('/').none { it.isEmpty() || it.startsWith(".") || it.endsWith(".lock") }
     }
 }

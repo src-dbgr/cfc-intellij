@@ -121,7 +121,7 @@ class CopyChangedAsLlmContextAction : ChangedFilesContextAction() {
 }
 
 /**
- * Copy Changes Since…: what the work has changed since it left a branch, a tag or a commit,
+ * Copy Changes Since… as LLM Context: what the work has changed since it left a branch, a tag or a commit,
  * which a dialog asks for. It suggests the default branch of the
  * repository ([BaseBranch]).
  */
