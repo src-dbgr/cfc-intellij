@@ -46,6 +46,17 @@ class LlmContextService(private val project: Project, private val coroutineScope
     private val progress = BackgroundProgress(project)
     private val running = AtomicBoolean()
 
+    /**
+     * Whether the changed files can be asked for in this project, as far as that is known without
+     * waiting: if not, the user is told why, and nothing is to be asked of them or read of the
+     * repository. (A cfc that has not said yet what it can do is asked by the run, which then says.)
+     */
+    fun changesAvailable(): Boolean = when {
+        !ProjectTrust.allowsGit(project) -> false.also { notifier.changesUntrusted() }
+        CfcService.getInstance().knownCapabilities()?.changed == false -> false.also { notifier.changesUnsupported() }
+        else -> true
+    }
+
     /** Generates the document and puts it on the clipboard, unless it is larger than the settings (or the memory) allow. */
     fun copyToClipboard(spec: ContextSpec): Job = launchExclusively {
         val limit = CfcSettings.getInstance().maxClipboardBytes
@@ -56,17 +67,19 @@ class LlmContextService(private val project: Project, private val coroutineScope
         ClipboardWriter.write(result.document.orEmpty())
         // What a budget left out is listed by a preview of the tool window. (The changed files of a root are not
         // a source the tool window has.)
-        notifier.copied(result, narrow = if (spec.changes == null) ({ notifier.narrow(narrowable(spec)) }) else null)
+        notifier.copied(result, spec.changes, narrow = if (spec.changes == null) ({ notifier.narrow(narrowable(spec)) }) else null)
     }
 
     /**
      * The document does not fit the clipboard: say how large it is and what can be done. cfc gives up
-     * at the limit without knowing the size, so the size is the estimate of a plan (a scan; no file
-     * is read for it). If that cannot be had, the notification does without.
+     * at the limit without knowing the size, so the size is the estimate of a plan: a scan, for which
+     * no file is read. If that cannot be had, the notification does without. It also does without
+     * for a request with a budget of tokens: a plan of that reads every file, which would be a second
+     * run of the whole, after the progress of the first has gone, for one number.
      */
     private suspend fun offerAlternatives(spec: ContextSpec, request: ContextRequest, limit: Long?) {
         val estimated = try {
-            CfcService.getInstance().generator.estimate(request).takeIf { limit == null || it > limit }
+            CfcService.getInstance().generator.estimate(request)?.takeIf { limit == null || it > limit }
         } catch (_: CfcException) {
             null
         }
@@ -133,6 +146,11 @@ class LlmContextService(private val project: Project, private val coroutineScope
         onTooLarge: (suspend (request: ContextRequest, limit: Long?) -> Unit)? = null,
         operation: suspend (ContextRequest, ProgressListener) -> T,
     ): T? {
+        // Whoever asks: no run that has git started in a project that is not trusted.
+        if (spec.changes != null && !ProjectTrust.allowsGit(project)) {
+            notifier.changesUntrusted()
+            return null
+        }
         try {
             // Everything that may take time is inside the task, where it shows and can be cancelled: also
             // resolving, which asks the executable what it is the first time (a custom one may be slow to say).

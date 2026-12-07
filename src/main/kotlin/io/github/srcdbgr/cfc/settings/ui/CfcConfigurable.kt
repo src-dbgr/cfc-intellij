@@ -52,8 +52,10 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
         // Whether the cfc in use keeps a budget of tokens. Until it has said so it is taken to: the bundled one does.
         val service = CfcService.getInstance()
         service.knownCapabilities()?.let(::show) ?: service.learnCapabilities { capabilities ->
-            // The page is in a modal dialog; it is told there, if it is still open.
-            ApplicationManager.getApplication().invokeLater({ if (page != null) show(capabilities) }, ModalityState.any())
+            // The page is in a dialog; it is told there, in the modality of that dialog, if it is still open.
+            page?.let { open ->
+                ApplicationManager.getApplication().invokeLater({ if (page === open) show(capabilities) }, ModalityState.stateForComponent(open))
+            }
         }
 
         return panel {

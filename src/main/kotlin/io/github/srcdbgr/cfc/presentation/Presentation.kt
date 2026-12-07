@@ -12,6 +12,7 @@ import io.github.srcdbgr.cfc.client.model.CfcOutputLimitException
 import io.github.srcdbgr.cfc.client.model.CfcProtocolException
 import io.github.srcdbgr.cfc.client.model.CfcSchemaException
 import io.github.srcdbgr.cfc.client.model.CfcWarning
+import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
@@ -158,6 +159,18 @@ object Presentation {
     }
 
     private const val ELLIPSIS = "…"
+
+    /**
+     * What a document of the changed files is of: the root, by its name, and since when.
+     *
+     * @param root the root of the run, as cfc names it
+     * @param maxLength as long as the name of the root and the revision each get
+     */
+    @Nls
+    fun changesOf(root: String, changes: ChangedFiles, maxLength: Int): String {
+        val name = brief(fileName(root), maxLength)
+        return changes.since?.let { CfcBundle.message("changes.of.since", name, brief(it, maxLength)) } ?: CfcBundle.message("changes.of", name)
+    }
 
     /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
     @Nls

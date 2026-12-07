@@ -35,12 +35,19 @@ import java.nio.file.Path
 class CfcNotifier(private val project: Project, private val prompts: UserPrompts) {
 
     /**
+     * @param changes what was asked for, if the document is one of the changed files: the
+     *   notification then says of which root and since when, as that is not what was selected
      * @param narrow shows the tool window for narrowing the document down, where files were left
      *   out to fit the budget of tokens: its preview lists them. `null` where the tool window could
      *   not be given what the document was made of.
      */
-    fun copied(result: ConcatResult, narrow: (() -> Unit)? = null) {
-        val notification = create(CfcBundle.message("notification.copied.title"), summary(result), NotificationType.INFORMATION)
+    fun copied(result: ConcatResult, changes: ChangedFiles? = null, narrow: (() -> Unit)? = null) {
+        val notification = if (changes == null) {
+            create(CfcBundle.message("notification.copied.title"), summary(result), NotificationType.INFORMATION)
+        } else {
+            val of = StringUtil.escapeXmlEntities(Presentation.changesOf(result.root, changes, MAX_NAME_LENGTH))
+            create(CfcBundle.message("notification.copied.changes.title"), of + "<br>" + summary(result), NotificationType.INFORMATION)
+        }
         if (narrow != null && result.overBudgetCount > 0) {
             notification.addAction(NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.narrow"), narrow))
         }
@@ -112,9 +119,17 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         warn(CfcBundle.message("notification.nothing.to.embed.title"), text)
     }
 
+    /**
+     * The changed files were asked for in a project that is not trusted: git, which cfc starts
+     * for them, would run the filters the repository configures.
+     */
+    fun changesUntrusted() {
+        warn(CfcBundle.message("notification.changes.untrusted.title"), CfcBundle.message("notification.changes.untrusted.text"))
+    }
+
     /** The changed files were asked for, and the cfc in use (one of the user's own, from before it could) cannot tell them. */
     fun changesUnsupported() {
-        val notification = create(CfcBundle.message("notification.changes.unsupported.title"), CfcBundle.message("changes.unsupported"), NotificationType.WARNING)
+        val notification = create(CfcBundle.message("notification.changes.unsupported.title"), CfcBundle.message("notification.changes.unsupported.text"), NotificationType.WARNING)
         notification.addAction(settingsAction())
         notification.notify(project)
     }
@@ -164,8 +179,9 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     }
 
     /**
-     * What a document holds, in one line; then what was left out for a budget of tokens, what was
-     * skipped for another reason, and what cfc warned of.
+     * What a document holds, in one line; then what was left out for a budget of tokens, which
+     * of the changed files were deleted (they are no failure to embed: there is nothing to embed),
+     * what was skipped for another reason, and what cfc warned of.
      */
     @Nls
     private fun summary(result: ConcatResult): String = buildString {
@@ -178,9 +194,11 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         if (budget != null && result.overBudgetCount > 0) {
             append("<br>").append(CfcBundle.message("budget.left.out", result.overBudgetCount, Presentation.tokens(budget)))
         }
-        val skippedCount = result.skippedCount - result.overBudgetCount
+        val deleted = result.skippedFiles.filter { it.skipped?.reason == SkipReason.DELETED }.map { Presentation.fileName(it.displayPath) }
+        if (deleted.isNotEmpty()) append("<br>").append(CfcBundle.message("notification.summary.deleted", deleted.size, listed(deleted)))
+        val skippedCount = result.skippedCount - result.overBudgetCount - deleted.size
         if (skippedCount > 0) {
-            val named = result.skippedFiles.filter { it.skipped?.reason != SkipReason.OVER_BUDGET }
+            val named = result.skippedFiles.filter { it.skipped?.reason != SkipReason.OVER_BUDGET && it.skipped?.reason != SkipReason.DELETED }
                 .map { file -> Presentation.fileName(file.displayPath) + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }
             append("<br>").append(CfcBundle.message("notification.summary.skipped", skippedCount, listed(named, skippedCount)))
         }

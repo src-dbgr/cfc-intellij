@@ -1,5 +1,6 @@
 package io.github.srcdbgr.cfc.platform
 
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
@@ -49,7 +50,6 @@ import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -300,9 +300,19 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(document, document.contains("# New"))
         assertFalse("the file the action was called at has not changed", document.contains("# Sample"))
         assertFalse(document, document.contains("diff --git"))
+        // What was copied is not what was selected, so the notification says what it was: of which root, since when.
         val notification = notifications.single()
-        assertEquals("LLM context copied", notification.title)
-        assertTrue(notification.content, notification.content.startsWith("2 files · "))
+        assertEquals("Changed files copied", notification.title)
+        assertTrue(notification.content, notification.content.startsWith("Changes in ${Presentation.brief(repository.root.fileName.toString(), 28)} since the last commit<br>2 files · "))
+    }
+
+    fun `test the notification of the changes since a branch names the branch`() {
+        val repository = committed("cfc-changed")
+        repository.write("docs/new.md", "# New\n")
+
+        copy(changesAt(repository, "README.md", ChangedFiles(since = "main")))
+
+        assertTrue(notifications.single().content, notifications.single().content.contains(" since main<br>1 file · "))
     }
 
     fun `test the changed files are copied with their diff where that is asked for, and a deleted file is named`() {
@@ -315,7 +325,9 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val document = clipboard()
         assertTrue(document, document.contains("+fn main() { println!(\"changed\"); }"))
         assertTrue(document, document.contains("-# Guide"))
-        assertTrue(notifications.single().content, notifications.single().content.endsWith("<br>Skipped 1: guide.md (deleted)"))
+        // A deleted file was not skipped: there was nothing to embed. It is named as what it is.
+        assertTrue(notifications.single().content, notifications.single().content.endsWith("<br>Deleted 1: guide.md"))
+        assertFalse(notifications.single().content, notifications.single().content.contains("Skipped"))
     }
 
     fun `test where nothing has changed the clipboard is left alone, and the notification says since when`() {
@@ -457,20 +469,77 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test with a cfc that cannot tell changed files the actions are disabled and say why`() {
+    fun `test with a cfc that cannot tell changed files the actions stay, and say why when they are called`() {
         olderCfc()
         val local = virtualFile(sample.root.resolve("README.md"))
-        // Until the executable has answered nothing is known of it, and the actions are offered; asking them has it asked.
-        changedActions().forEach { presentation(it, local) }
-        await { while (CfcService.getInstance().knownCapabilities() == null) delay(20) }
+        // Until the executable has answered nothing is known of it: a call goes on, and the run says it.
+        assertTrue(service.changesAvailable())
+        assertTrue(notifications.isEmpty())
+        capabilities()
+
+        changedActions().forEach { assertTrue("greyed out, an entry explains nothing", presentation(it, local).isEnabledAndVisible) }
+        // Called, the action says so before it asks for anything (a branch, for one).
+        assertFalse(service.changesAvailable())
+
+        val notification = notifications.single()
+        assertEquals("Changed files need a newer cfc", notification.title)
+        assertEquals("The cfc in use cannot tell them: that takes cfc 0.8.0.", notification.content)
+        assertEquals(listOf("Configure…"), notification.actions.map { it.templateText })
+    }
+
+    // --- a project that is not trusted: git, and with it the filters of the repository, is not run ---
+
+    private fun untrusted() {
+        TrustedProjects.setProjectTrusted(project, false)
+        Disposer.register(testRootDisposable) { TrustedProjects.setProjectTrusted(project, true) }
+        assumeFalse("the IDE under test takes every project for trusted", TrustedProjects.isProjectTrusted(project))
+    }
+
+    fun `test in a project that is not trusted the actions on the changed files are disabled and say why`() {
+        untrusted()
+        val local = virtualFile(sample.root.resolve("README.md"))
 
         changedActions().forEach { action ->
             val presentation = presentation(action, local)
 
             assertTrue(presentation.isVisible)
             assertFalse(presentation.isEnabled)
-            assertEquals("The cfc in use cannot tell changed files. That needs cfc 0.8.0 or newer, as the bundled one.", presentation.description)
+            assertEquals("Not available in a project that is not trusted: git would run the filters its repository configures", presentation.description)
         }
+        // The actions that start nothing but cfc are as they are everywhere.
+        val copy = ActionManager.getInstance().getAction("io.github.srcdbgr.cfc.CopyAsLlmContext")
+        assertTrue(ApplicationManager.getApplication().runReadAction<Boolean> {
+            val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.VIRTUAL_FILE_ARRAY, arrayOf(local)).build()
+            TestActionEvent.createTestEvent(copy, context).also(copy::update).presentation.isEnabledAndVisible
+        })
+    }
+
+    fun `test in a project that is not trusted no run asks git, whoever asks for it, and the user is told why`() {
+        val repository = committed("cfc-changed")
+        repository.write("src/main.rs", "fn main() { println!(\"changed\"); }\n")
+        // A filter of the repository: were git run on the changes, it would leave its mark.
+        val mark = temporaryDirectory("cfc-mark").resolve("the-filter-ran")
+        assumeFalse("the filter is a shell script", SystemInfo.isWindows)
+        Git.run(repository.root, "config", "filter.mark.clean", "sh -c 'touch \"${mark}\"; cat'")
+        repository.write(".gitattributes", "*.rs filter=mark\n")
+        // Trusted, the run has git run the filter: that is what the trust is asked for.
+        copy(changesAt(repository, "README.md"))
+        assertTrue("the filter of the repository did not run; the test proves nothing", Files.exists(mark))
+        Files.delete(mark)
+        notifications.clear()
+        CopyPasteManager.getInstance().setContents(StringSelection(BEFORE))
+        untrusted()
+
+        assertFalse(service.changesAvailable())
+        copy(changesAt(repository, "README.md"))
+
+        assertEquals(BEFORE, clipboard())
+        assertFalse("git was run", Files.exists(mark))
+        assertEquals(listOf("This project is not trusted", "This project is not trusted"), notifications.map { it.title })
+        assertEquals("Git would run the filters of its repository. Trust it first.", notifications.first().content)
+        // A document of a selection needs no git, and is made as ever.
+        copy(changesAt(repository, "README.md").copy(changes = null))
+        assertTrue(clipboard().contains("# Sample"))
     }
 
     fun `test a run of the changed files with a cfc that cannot tell them is not made, and says why`() {

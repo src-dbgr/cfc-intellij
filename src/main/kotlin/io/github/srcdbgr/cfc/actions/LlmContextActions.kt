@@ -10,17 +10,15 @@ import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.ChangedFiles
 import io.github.srcdbgr.cfc.context.BaseBranch
-import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
 import io.github.srcdbgr.cfc.services.LlmContextService
 import io.github.srcdbgr.cfc.services.LocalFiles
 import io.github.srcdbgr.cfc.services.ProjectDirectory
+import io.github.srcdbgr.cfc.services.ProjectTrust
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.ui.RevisionPrompt
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
 /**
@@ -79,27 +77,34 @@ class SaveLlmContextAsAction : SelectionContextAction() {
  * the whole root the selection (or the file of the editor) belongs to, and with nothing selected
  * on the directory of the project. Whoever asks what has changed means the work at hand.
  *
- * It needs a cfc that can tell the changes (`changed`, from cfc 0.8.0). Whether the one in use can
- * is not asked here, where nobody may wait for a process: it is known once that cfc has answered,
- * and until then the action is offered. With a cfc that is known not to, the action is disabled
- * and says why; a run that finds out says the same.
+ * **Only in a project that is trusted.** For such a run cfc starts git, and git runs the filters
+ * the repository configures (as every `git status` there does): programs the repository names.
+ * In a project the user has not said to trust the action is disabled and says why, and nothing of
+ * the repository is read.
+ *
+ * It needs a cfc that can tell the changes (`changed`, from cfc 0.8.0). With one that cannot (one
+ * of the user's own) the action stays where it is and says so when it is called, with the way to
+ * the settings: an entry that is greyed out explains nothing.
  */
 abstract class ChangedFilesContextAction : DumbAwareAction() {
     final override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     final override fun update(event: AnActionEvent) {
-        val supported = CfcService.getInstance().knownCapabilities()?.changed != false
-        event.presentation.isVisible = event.project != null && selection(event) != null
-        event.presentation.isEnabled = event.presentation.isVisible && supported
-        event.presentation.description = if (supported) templatePresentation.description else CfcBundle.message("changes.unsupported")
+        val project = event.project
+        val trusted = project != null && ProjectTrust.allowsGit(project)
+        event.presentation.isVisible = project != null && selection(event) != null
+        event.presentation.isEnabled = event.presentation.isVisible && trusted
+        event.presentation.description = if (trusted) templatePresentation.description else CfcBundle.message("changes.untrusted")
     }
 
     final override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val files = selection(event) ?: return
+        val service = LlmContextService.getInstance(project)
+        // Said before anything is asked of the user or read of the repository.
+        if (!service.changesAvailable()) return
         val changes = changes(project, files) ?: return
-        val spec = ContextSpec(ContextSource.Selection(files), CfcSettings.getInstance().defaultFilters(), changes = changes)
-        LlmContextService.getInstance(project).copyToClipboard(spec)
+        service.copyToClipboard(ContextSpec(ContextSource.Selection(files), CfcSettings.getInstance().defaultFilters(), changes = changes))
     }
 
     /** Which changes; `null` if the user changed their mind. On the UI thread. */
@@ -116,20 +121,19 @@ class CopyChangedAsLlmContextAction : ChangedFilesContextAction() {
 }
 
 /**
- * Copy Files Changed Since Branch as LLM Context…: what the work has changed since it left a
- * branch, a tag or a commit, which a dialog asks for. It suggests the default branch of the
+ * Copy Changes Since…: what the work has changed since it left a branch, a tag or a commit,
+ * which a dialog asks for. It suggests the default branch of the
  * repository ([BaseBranch]).
  */
 class CopyChangedSinceAsLlmContextAction : ChangedFilesContextAction() {
     override fun changes(project: Project, files: List<VirtualFile>): ChangedFiles? {
         val directory = files.firstNotNullOfOrNull(::directoryOf) ?: ProjectDirectory.of(project)
-        // A few small files of the repository are read: off the UI thread, and too quick for the progress to show.
+        // A few small files of the repository are read: off the UI thread, within a time limit, and as a rule too
+        // quick for the progress to show.
         val suggestion = if (directory == null) {
             BaseBranch.FALLBACK
         } else {
-            runWithModalProgressBlocking(project, CfcBundle.message("changes.since.title")) {
-                withContext(Dispatchers.IO) { BaseBranch().suggest(directory) }
-            }
+            runWithModalProgressBlocking(project, CfcBundle.message("changes.since.title")) { BaseBranch().suggestInTime(directory) }
         }
         val revision = RevisionPrompt.ask(project, suggestion) ?: return null
         return ChangedFiles(since = revision, diff = CfcSettings.getInstance().changesWithDiff)
