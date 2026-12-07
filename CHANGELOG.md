@@ -6,6 +6,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **Copy Changed Files as LLM Context**, in the context menu of the Project view and of the editor:
@@ -46,5 +48,6 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 - Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
   against the checksums of its release.
 
-[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/ba248dc0ac19b1f5f342ff355c5f1a91bdf9e361...HEAD
+[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/src-dbgr/cfc-intellij/compare/ba248dc0ac19b1f5f342ff355c5f1a91bdf9e361...v0.2.0
 [0.1.0]: https://github.com/src-dbgr/cfc-intellij/commits/ba248dc0ac19b1f5f342ff355c5f1a91bdf9e361
