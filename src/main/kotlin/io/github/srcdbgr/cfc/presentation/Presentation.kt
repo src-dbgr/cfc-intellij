@@ -134,34 +134,54 @@ object Presentation {
     /**
      * A text of somebody else's with every character in view: what does not show, or would make
      * the text show as another one ([ForeignText.isUnseen]: a line end, a turn of the writing
-     * direction, a character of no width), and half of a surrogate pair, is written as its escape
-     * (`\n`, `\u202E`). A backslash that is there already stays one (paths have them), so the
-     * result says what the text holds, not how to type it.
+     * direction, a character of no width, a tag character), and half of a character of two places,
+     * is written as its escape (`\n`, `\u202E`, `\u{E0041}`). A joiner stays where it joins: between
+     * two characters that show ([ForeignText.isJoiner]). A backslash that is there already stays
+     * one (paths have them), so the result says what the text holds, not how to type it.
+     *
+     * The text is read character by character, not place by place: a character beyond U+FFFF is
+     * two places of a `String`, and is judged as the one character it is.
      */
     @NlsSafe
     fun visible(text: String): String {
-        if (text.indices.none { hidden(text, it) }) return text
+        val characters = text.codePoints().toArray()
+        if (characters.indices.none { hidden(characters, it) }) return text
         return buildString(text.length + 16) {
-            text.forEachIndexed { index, character ->
+            characters.forEachIndexed { index, character ->
                 when {
-                    !hidden(text, index) -> append(character)
-                    character == '\n' -> append("\\n")
-                    character == '\r' -> append("\\r")
-                    character == '\t' -> append("\\t")
-                    else -> append("\\u").append("%04X".format(character.code))
+                    !hidden(characters, index) -> appendCodePoint(character)
+                    character == '\n'.code -> append("\\n")
+                    character == '\r'.code -> append("\\r")
+                    character == '\t'.code -> append("\\t")
+                    Character.isBmpCodePoint(character) -> append("\\u").append("%04X".format(character))
+                    else -> append("\\u{").append("%X".format(character)).append('}')
                 }
             }
         }
     }
 
-    private fun hidden(text: String, index: Int): Boolean {
-        val character = text[index]
+    /** Whether the character at [index] is one that is written as its escape. (Half a pair comes as a character of its own.) */
+    private fun hidden(characters: IntArray, index: Int): Boolean {
+        val character = characters[index]
         return when {
-            character.isHighSurrogate() -> index + 1 >= text.length || !text[index + 1].isLowSurrogate()
-            character.isLowSurrogate() -> index == 0 || !text[index - 1].isHighSurrogate()
+            isHalf(character) -> true
+            ForeignText.isJoiner(character) -> !(shows(characters.getOrNull(index - 1)) && shows(characters.getOrNull(index + 1)))
             else -> ForeignText.isUnseen(character)
         }
     }
+
+    private fun isHalf(character: Int): Boolean = character in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code
+
+    /** Whether there is a character, and one that a joiner can join: it shows, and is no blank. */
+    private fun shows(character: Int?): Boolean =
+        character != null && !isHalf(character) && !ForeignText.isUnseen(character) && !Character.isWhitespace(character) && !Character.isSpaceChar(character)
+
+    /**
+     * A text as a part of the name of a file that is suggested: [visible], and without what
+     * separates the names of a path, so that it names a file and no place.
+     */
+    @NlsSafe
+    fun inFileName(text: String): String = visible(text).replace('/', '_').replace('\\', '_')
 
     /** A text for a place that reads HTML (a notification): [visible], and nothing of it is markup. */
     @NlsSafe

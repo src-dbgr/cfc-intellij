@@ -38,6 +38,7 @@ import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
+import io.github.srcdbgr.cfc.client.model.TokenCount
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
@@ -398,7 +399,7 @@ class LlmContextServiceTest : BasePlatformTestCase() {
 
         hostile.forEach { text ->
             val result = ConcatResult(
-                root = "/work/$text", format = "plain", output = null, bytes = 10, tokens = null, embeddedCount = 1, skippedCount = 2,
+                root = "/work/$text", format = "plain", output = null, bytes = 10, tokens = TokenCount(text, 7), embeddedCount = 1, skippedCount = 2,
                 files = listOf(skipped(text), FileEntry("/p/$text", text, text, null, inDocument = false, Skipped(SkipReason.DELETED, "deleted"))),
                 warnings = listOf(CfcWarning(WarningKind.OTHER, "new", message = text, path = null), CfcWarning(WarningKind.OUTPUT_IN_PROJECT, "output_in_project", "m", "/p/$text")),
                 document = null, deletedCount = 1,
@@ -557,6 +558,10 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(runs.toString(), runs.size >= 4)
         assertEquals(setOf("concat", "plan"), runs.map { it.substringBefore(' ') }.toSet())
         runs.forEach { assertTrue(it, " --keep-to-project " in it) }
+        // The root of such a run is the one of any other: cfc applies the ignore files above it all the same.
+        Files.delete(log)
+        checkNotNull(await { service.preview(ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters(), fromToolWindow = true)) })
+        assertTrue(Files.readAllLines(log).single(), Files.readAllLines(log).single().endsWith(" --keep-to-project -- ${sample.root.resolve("src")}"))
         // The runs are made all the same: a project that is not trusted is still read.
         assertTrue(clipboard().contains("fn main() {}"))
     }
