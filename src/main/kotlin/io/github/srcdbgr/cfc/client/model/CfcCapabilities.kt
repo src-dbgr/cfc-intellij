@@ -62,7 +62,7 @@ data class CfcCapabilities(val features: Set<String>) {
         const val CHANGED: String = "changed"
         const val TOKEN_BUDGET: String = "token_budget"
 
-        // An ability that is on its way into cfc. Its name is this one constant, should it change.
+        // The ability of cfc 0.9.0.
         const val KEEP_TO_PROJECT: String = "keep_to_project"
     }
 }
