@@ -25,7 +25,7 @@ free of the IDE: nothing in `client.*` or `context` refers to `com.intellij`, ex
 | 4    | `client.exec`      | `CfcExecutor`: one command on one executable (arguments, process, decoding, limits, failures).    |
 | 5    | `client.binary`    | Which executable: `BundleManifest` and `BundledTarget` (what is bundled, as the build says), `BundledBinaryInstaller` (make it runnable), `CfcBinaryResolver` (custom path or bundle), `CfcBinaryVerifier` (`version --json`), `CachingBinaryProvider`, `VerifiedBinary`. |
 | 6    | `client`           | `CfcClient`: the commands as suspending functions on the verified binary, and what it can do.     |
-| 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save), `BaseBranch` (the branch that is suggested to tell changes from). No IDE. |
+| 7    | `context`          | `ContextScope` and `ContextScopes` (a selection becomes a root and relative paths), `ContextGenerator` (preview, measure, render, save), `BaseBranch` (the branch that is suggested to tell changes from), `ForeignText` (which characters of somebody else's text do not show). No IDE. |
 | 8    | `settings`         | State only: `CfcSettings` (application), `CfcProjectSettings` (what the tool window remembers, and the conversion between the model and what the IDE stores). |
 | 9    | `presentation`     | `Presentation`, `FormatNames`: the one mapping from model values to texts.                         |
 | 10   | `notification`     | `CfcNotifier` (what a run did or why it did not) and `UserPrompts`, the interface through which a notification asks for a dialog. |
@@ -197,6 +197,16 @@ where the `cfc` in use has them, and say so where it has not.
   and say why, a call that arrives all the same is answered with a notification before anything
   is read or asked, and `LlmContextService` makes no run with `ChangedFiles` there, whoever asks.
   Every other run of the plugin starts no program but `cfc`.
+- **Every other run is made in a project that is not trusted as well, and keeps to it where `cfc`
+  can.** Copy, Save, Preview and Count start `cfc` and nothing else, so they are not withheld. But
+  `cfc` reads a symbolic link to a file wherever it leads, and a project that is not trusted may
+  hold one that leads to a file of the user's. So `ContextRequestResolver` asks for
+  `keepToProject` for every request in such a project, if the `cfc` in use has the ability
+  (`CfcCapabilities.keepToProject`, `keep_to_project`), `ContextGenerator` carries it into every
+  run of the request (also the plan that only resolves folders), and `CfcArguments` writes the
+  option. The ability is on its way into `cfc`: its name is one constant in `CfcCapabilities`, the
+  name of the option one in `CfcArguments`. A `cfc` without it is run as ever, as the plugin
+  cannot do its work, and the README says that links out of the project are read then.
 - **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
   follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
   each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
@@ -249,6 +259,20 @@ where the `cfc` in use has them, and say so where it has not.
   a second place for it would be a second truth. The form takes the height it needs, up to a share
   of the window, and the table of files takes the rest. A cell of the table says little (a path
   from the root, a status of a word or two) and its tooltip says the rest.
+- **Somebody else's text is text.** The name of a file, of a folder or of a branch, and what
+  `cfc` (or a program that was taken for it) said, are chosen by whoever made the repository, and
+  shown to a person who is to believe what they read. Three rules, each kept in one place:
+  - *Every character is in view.* `Presentation.visible` writes what does not show, or makes a
+    text show as another one, as its escape (`\n`, `\u202E`); which characters those are is one
+    rule, `ForeignText.isUnseen`, which `BaseBranch` goes by as well when it decides what to
+    suggest. Every function of `Presentation` that hands out such a text applies it, and `brief`
+    applies it before it cuts (and cuts no surrogate pair in two).
+  - *No component takes it for HTML.* Swing renders a text that begins with `<html>`, and loads
+    the pictures it names. The cells of the table, the summary, the source "handed over" and the
+    result of **Test** are told not to (`plainText()`, the one place that names the client
+    property).
+  - *Where a place is HTML, it is escaped.* A notification, and every tooltip (the IDE reads a
+    tooltip as HTML whatever it begins with): `Presentation.html` and `Presentation.tooltip`.
 - **One wording.** A status, a reason, a size and a path are worded in `Presentation`, in a long
   form and, where a list or a column needs it, a short one.
 - **Paths are shown as the platform writes them and compared as `cfc` names them.** `cfc` writes
