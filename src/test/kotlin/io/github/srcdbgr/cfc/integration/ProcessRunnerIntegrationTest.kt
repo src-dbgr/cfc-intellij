@@ -32,6 +32,12 @@ import kotlin.time.TimeSource
  * How the runner ends a process that does not behave as cfc does: one that never reads its
  * standard input, one that never ends. The processes are those of a Unix shell; what the runner
  * does on Windows where it differs (Ctrl-C) cannot be played with them.
+ *
+ * Where a shell leaves a process behind that outlives it, it is the shell that writes which one
+ * (`$!`), before it ends, and never the process that is left: when a process has exited, the JDK
+ * reads what is in its pipes and closes them, unless a read is waiting in them at that moment. What
+ * the one left behind writes afterwards is read or is not, as the threads happen to run; what the
+ * shell wrote before its end is read always.
  */
 class ProcessRunnerIntegrationTest {
     companion object {
@@ -165,15 +171,15 @@ class ProcessRunnerIntegrationTest {
 
     @Test
     fun `a process that ended by itself is the result at once, though another still holds its output open`() = runBlocking<Unit> {
-        // The shell leaves a process behind that holds its pipes and writes a line, and exits with 3. The line
-        // is read; the end of the output never comes. The grace period is longer than the test waits: the
+        // The shell leaves a process behind that holds its pipes, writes which one, and exits with 3. The line
+        // is read; the end of the output need not come. The grace period is longer than the test waits: the
         // result is there because the shell has exited. Its run was not to be ended, so nothing is tidied up.
         val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds, drainPeriod = 1.seconds)
         var survivor: Long? = null
 
         try {
             val result = withTimeout(60.seconds) {
-                runner.run(shell, script("""/bin/sh -c 'echo ${'$'}${'$'}; exec sleep 300' & exit 3"""), observer) { reader ->
+                runner.run(shell, script("""sleep 300 & echo ${'$'}!; exit 3"""), observer) { reader ->
                     reader.buffered().readLine().trim().toLong().also { survivor = it }
                 }
             }
@@ -188,19 +194,19 @@ class ProcessRunnerIntegrationTest {
 
     @Test
     fun `a process that had died before its run was ended is tidied up after`() = runBlocking<Unit> {
-        // The shell writes its pid and dies (as a cfc that crashes while it writes would), leaving a process
-        // that holds its pipes. What it wrote is found wanting only when it is dead: the run is to be ended,
-        // there is nobody left to ask, and the observer hears that this process tidied up nothing.
+        // The shell writes its pid and that of a process it leaves behind, which holds its pipes, and dies (as
+        // a cfc that crashes while it writes would). What it wrote is found wanting only when it is dead: the
+        // run is to be ended, there is nobody left to ask, and the observer hears that this process tidied up nothing.
         val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds)
         var shellPid: Long? = null
         var survivor: Long? = null
 
         try {
             val result = withTimeout(60.seconds) {
-                runner.run(shell, script("""echo ${'$'}${'$'}; /bin/sh -c 'echo ${'$'}${'$'}; exec sleep 300' & kill -KILL ${'$'}${'$'}"""), observer) { reader ->
-                    val lines = reader.buffered()
-                    val pid = lines.readLine().trim().toLong().also { shellPid = it }
-                    survivor = lines.readLine().trim().toLong()
+                runner.run(shell, script("""sleep 300 & echo ${'$'}${'$'} ${'$'}!; kill -KILL ${'$'}${'$'}"""), observer) { reader ->
+                    val (pid, left) = reader.buffered().readLine().trim().split(' ').map(String::toLong)
+                    shellPid = pid
+                    survivor = left
                     ProcessHandle.of(pid).ifPresent { it.onExit().get(60, TimeUnit.SECONDS) }
                     error("this is no JSON")
                 }
@@ -216,19 +222,19 @@ class ProcessRunnerIntegrationTest {
 
     @Test
     fun `what a process that outlives the run still writes is not listened to`() = runBlocking<Unit> {
-        // The process the shell leaves behind writes to standard error when the test tells it to (a file
-        // appears), which is after the run, and says when it has written (another file).
+        // The process the shell leaves behind (the shell writes which one) writes to standard error when the
+        // test tells it to (a file appears), which is after the run, and says when it has written (another file).
         val directory = Files.createTempDirectory("cfc-runner")
         val go = directory.resolve("go")
         val written = directory.resolve("written")
         val runner = PlatformProcessRunner(gracePeriod = 120.seconds, killPeriod = 120.seconds, drainPeriod = 1.seconds)
         // (A pipe nobody reads any more is not to end it before it has said so.)
-        val inner = """trap "" PIPE; echo ${'$'}${'$'}; echo during >&2; until [ -e "${'$'}0" ]; do sleep 0.05; done; echo after >&2; : > "${'$'}1"; exec sleep 300"""
+        val inner = """trap "" PIPE; echo during >&2; until [ -e "${'$'}0" ]; do sleep 0.05; done; echo after >&2; : > "${'$'}1"; exec sleep 300"""
         var survivor: Long? = null
 
         try {
             val result = withTimeout(60.seconds) {
-                runner.run(shell, script("""/bin/sh -c '$inner' "$go" "$written" & exit 0"""), observer) { reader ->
+                runner.run(shell, script("""/bin/sh -c '$inner' "$go" "$written" & echo ${'$'}!; exit 0"""), observer) { reader ->
                     reader.buffered().readLine().trim().toLong().also { survivor = it }
                 }
             }
