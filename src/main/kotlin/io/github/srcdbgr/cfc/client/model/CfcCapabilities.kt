@@ -45,7 +45,8 @@ data class CfcCapabilities(val features: Set<String>) {
 
     /**
      * A run can be told to keep to its project: a symbolic link that leads out of the root is not
-     * read, nor is what is no regular file. Without it cfc reads a link to a file wherever it leads.
+     * read, nor is what is no regular file. Without it cfc reads a link to a file wherever it leads:
+     * such a cfc is not run on a project that is not trusted.
      */
     val keepToProject: Boolean get() = KEEP_TO_PROJECT in features
 
@@ -64,5 +65,8 @@ data class CfcCapabilities(val features: Set<String>) {
 
         // The ability of cfc 0.9.0.
         const val KEEP_TO_PROJECT: String = "keep_to_project"
+
+        /** The version of cfc that first keeps a run to its project: the one place that knows it, for a message that names it. */
+        const val KEEP_TO_PROJECT_VERSION: String = "0.9.0"
     }
 }

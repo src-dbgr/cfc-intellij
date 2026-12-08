@@ -22,6 +22,15 @@ interface UserPrompts {
      */
     fun narrowInToolWindow(files: List<VirtualFile>?)
 
+    /** Whether the IDE has a way to ask whether the project is to be trusted: if not, no notification offers it. */
+    fun canManageTrust(): Boolean
+
+    /**
+     * Asks whether the project is to be trusted, with the dialog of the IDE, which trusts it if the
+     * user says so. Nothing is run afterwards: the user asks again for what they wanted.
+     */
+    fun manageTrust()
+
     /** Asks for the file to save a document of [format] to; `null` if the user changed their mind. */
     fun chooseSaveFile(format: CfcFormat): Path?
 }

@@ -8,12 +8,17 @@ import com.intellij.notification.Notifications
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -39,6 +44,7 @@ import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.TokenCount
+import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
@@ -60,6 +66,7 @@ import io.github.srcdbgr.cfc.testing.IdeTestCase
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
+import io.github.srcdbgr.cfc.ui.IdeUserPrompts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -427,9 +434,11 @@ class LlmContextServiceTest : IdeTestCase() {
             notifier.failed(CfcFailedException(CfcError(CfcErrorKind.GIT, "git", message = text), exitCode = 1))
             notifier.failed(CfcFailedException(CfcError(CfcErrorKind.USAGE, "usage", message = text), exitCode = 2))
             notifier.failed(CfcBinaryException(BinaryProblem.NotRunnable("/opt/$text", detail = text)))
+            // The version is what a program said of itself, and that program is whatever the settings name.
+            notifier.untrustedUnsupported(text)
         }
 
-        assertEquals(hostile.size * 10, notifications.size)
+        assertEquals(hostile.size * 11, notifications.size)
         notifications.forEach { assertNoMarkupFrom(it.content) }
         // And what was there is still said: escaped, and in view.
         assertTrue(notifications.first().content, notifications.first().content.contains("&lt;html&gt;&lt;img src=x&gt;"))
@@ -602,21 +611,31 @@ class LlmContextServiceTest : IdeTestCase() {
         assertEquals("the root is the folder that was chosen", sample.root.resolve("src").toString(), plan.root)
     }
 
+    /** What a cfc of [version] says of itself that can keep a run to its project, or cannot. */
+    private fun cfc(can: Boolean, version: String = "0.9.0") = VersionInfo(
+        1, version, emptySet(), emptySet(), emptySet(),
+        CfcCapabilities.REQUIRED + CfcCapabilities.IGNORE_FILES_ABOVE + CfcCapabilities.CHANGED + listOfNotNull(CfcCapabilities.KEEP_TO_PROJECT.takeIf { can }),
+    )
+
+    private val nothing get() = ContextSpec(ContextSource.Selection(emptyList()), CfcFilters())
+
     /**
-     * The decision itself, where it is made and without a process: so on every system, also where
-     * no script can stand in for a cfc. (What becomes of the request, the tests of the generator
-     * and of the arguments say, which run everywhere as well.)
+     * The decision itself, where it is made: the resolver is told what the cfc says of itself, and
+     * no script has to stand in for one, so this runs on Windows as well. (The tests of this class
+     * need the cfc under test to be there all the same: `setUp` asks for it. What becomes of the
+     * request, the tests of the generator and of the arguments say, which run everywhere too.)
      */
     fun `test a request keeps to its project if the project is not trusted and the cfc can be told so, and in no other case`() {
         fun keeps(can: Boolean): Boolean {
-            val features = CfcCapabilities.REQUIRED + CfcCapabilities.IGNORE_FILES_ABOVE + listOfNotNull(CfcCapabilities.KEEP_TO_PROJECT.takeIf { can })
-            val resolver = ContextRequestResolver(project, capabilities = { CfcCapabilities(features) })
+            val resolver = ContextRequestResolver(project, cfc = { cfc(can) })
             val ofSelection = await { resolver.resolve(selection("src", "README.md")) } as RequestResolution.Resolved
             val ofDirectory = await { resolver.resolve(ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters())) } as RequestResolution.Resolved
             // The root is the one of any other request: the repository of the selection, the folder that was named.
             assertEquals(sample.root, ofSelection.request.scope.root)
             assertEquals(sample.root.resolve("src"), ofDirectory.request.scope.root)
             assertEquals(ofSelection.request.keepToProject, ofDirectory.request.keepToProject)
+            // And a selection of nothing is answered as one, as ever.
+            assertEquals(RequestResolution.NothingSelected, await { resolver.resolve(nothing) })
             return ofSelection.request.keepToProject
         }
 
@@ -624,7 +643,137 @@ class LlmContextServiceTest : IdeTestCase() {
         assertFalse("trusted, with a cfc that cannot", keeps(can = false))
         untrusted()
         assertTrue("not trusted, with a cfc that can", keeps(can = true))
-        assertFalse("not trusted, with a cfc that cannot: it would refuse the option", keeps(can = false))
+    }
+
+    /**
+     * There is no request that could be run, whatever was asked for; told to the resolver like
+     * the test above. The changed files are asked for here as well: `LlmContextService` refuses
+     * them in such a project before it resolves anything (git is not run there), so no user sees
+     * this answer for them, but the resolver is to give no request there whoever asks it.
+     */
+    fun `test in a project that is not trusted a cfc that cannot keep to its project is given no request, whatever is asked for`() {
+        val resolver = ContextRequestResolver(project, cfc = { cfc(can = false, version = "0.8.0") })
+        val asked = listOf(
+            selection("src", "README.md"),
+            ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters()),
+            ContextSpec(ContextSource.Directory(sample.root), CfcFilters(), fromToolWindow = true),
+            changesAt(sample, "README.md"),
+            changesAt(sample, "README.md", ChangedFiles(since = "main")),
+            // Decided before the selection is looked at: nothing of the project is read for the answer.
+            nothing,
+        )
+        // Trusted, that cfc is given its requests as ever.
+        asked.forEach { assertFalse(await { resolver.resolve(it) } is RequestResolution.CannotKeepToProject) }
+        untrusted()
+
+        asked.forEach { assertEquals(RequestResolution.CannotKeepToProject("0.8.0"), await { resolver.resolve(it) }) }
+    }
+
+    /** The one text, and what it offers: the notifier is told what the resolver answers. */
+    fun `test a run that was refused for a cfc that cannot keep to the project says which cfc, what it takes, and what to do`() {
+        val asked = mutableListOf<String>()
+        var canTrust = true
+        val prompts = object : UserPrompts {
+            override fun openSettings() { asked += "settings" }
+            override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun canManageTrust() = canTrust
+            override fun manageTrust() { asked += "trust" }
+            override fun chooseSaveFile(format: CfcFormat): Path? = null
+        }
+
+        CfcNotifier(project, prompts).untrustedUnsupported("0.8.0")
+
+        val notification = notifications.single()
+        assertEquals(NotificationType.WARNING, notification.type)
+        assertEquals("This project is not trusted", notification.title)
+        assertEquals("Not run: cfc 0.8.0 follows links out of it. Use cfc 0.9.0 or newer.", notification.content)
+        assertEquals(listOf("Configure…", "Trust Project…"), notification.actions.map { it.templateText })
+        await {
+            withContext(Dispatchers.EDT) {
+                notification.actions.forEach { (it as NotificationAction).actionPerformed(TestActionEvent.createTestEvent(it, SimpleDataContext.getProjectContext(project)), notification) }
+            }
+        }
+        assertEquals(listOf("settings", "trust"), asked)
+        assertTrue("the notification stays after its action", notification.isExpired)
+        // The version the message asks for is the one the ability came with: said in one place.
+        assertEquals("0.9.0", CfcCapabilities.KEEP_TO_PROJECT_VERSION)
+        // A version is as long as a program makes it: it is shortened like a name.
+        notifications.clear()
+        CfcNotifier(project, prompts).untrustedUnsupported("9".repeat(500))
+        assertTrue(notifications.single().content, notifications.single().content.length < 120)
+        // In an IDE that has no way to ask for the trust, the notification offers the settings only.
+        notifications.clear()
+        canTrust = false
+        CfcNotifier(project, prompts).untrustedUnsupported("0.8.0")
+        assertEquals(listOf("Configure…"), notifications.single().actions.map { it.templateText })
+    }
+
+    /** Runs [test] with [stand] in the place of the action of the IDE that asks for the trust. */
+    private fun withTrustAction(stand: AnAction, test: () -> Unit) {
+        val actions = ActionManager.getInstance()
+        val original = checkNotNull(actions.getAction(IdeUserPrompts.TRUST_ACTION))
+        actions.replaceAction(IdeUserPrompts.TRUST_ACTION, stand)
+        try {
+            test()
+        } finally {
+            actions.replaceAction(IdeUserPrompts.TRUST_ACTION, original)
+        }
+    }
+
+    private fun manageTrust() = await { withContext(Dispatchers.EDT) { project.getService(UserPrompts::class.java).manageTrust() } }
+
+    fun `test the IDE under test has the action that asks for the trust, and it is there for a project that is not trusted only`() {
+        val prompts = project.getService(UserPrompts::class.java)
+        val action = checkNotNull(ActionManager.getInstance().getAction(IdeUserPrompts.TRUST_ACTION))
+        fun offered() = ApplicationManager.getApplication().runReadAction<Boolean> {
+            TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)).also(action::update).presentation.isEnabledAndVisible
+        }
+
+        assertTrue(prompts.canManageTrust())
+        assertFalse("trusted: there is nothing to ask", offered())
+        untrusted()
+        assertTrue(offered())
+    }
+
+    fun `test asking for the trust runs the action of the IDE for this project, whatever has the focus`() {
+        val updatedFor = CopyOnWriteArrayList<Project?>()
+        val performedFor = CopyOnWriteArrayList<Project?>()
+        val stand = object : AnAction() {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { updatedFor += e.project }
+            override fun actionPerformed(e: AnActionEvent) { performedFor += e.getData(CommonDataKeys.PROJECT) }
+        }
+
+        withTrustAction(stand) { manageTrust() }
+
+        assertEquals(listOf(project), performedFor.toList())
+        assertTrue(updatedFor.toString(), updatedFor.isNotEmpty() && updatedFor.all { it === project })
+    }
+
+    fun `test asking for the trust has the IDE ask, and the project is trusted if the user says so`() {
+        untrusted()
+        val questions = CopyOnWriteArrayList<String>()
+        TestDialogManager.setTestDialog(TestDialog { question -> Messages.YES.also { questions += question } }, testRootDisposable)
+
+        manageTrust()
+
+        assertEquals(questions.toString(), 1, questions.size)
+        assertTrue(TrustedProjects.isProjectTrusted(project))
+    }
+
+    fun `test an action of the IDE that is not there for the project is not run, and nothing fails`() {
+        val performed = CopyOnWriteArrayList<Unit>()
+        val stand = object : AnAction() {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = false }
+            override fun actionPerformed(e: AnActionEvent) { performed += Unit }
+        }
+        untrusted()
+
+        withTrustAction(stand) { manageTrust() }
+
+        assertTrue(performed.isEmpty())
+        assertFalse(TrustedProjects.isProjectTrusted(project))
     }
 
     fun `test in a trusted project no run is told to keep to it`() {
@@ -637,9 +786,36 @@ class LlmContextServiceTest : IdeTestCase() {
         assertFalse(runs.toString(), runs.any { "--keep-to-project" in it })
     }
 
-    fun `test a cfc that cannot keep to its project is not told to, also where the project is not trusted`() {
+    fun `test in a project that is not trusted a cfc that cannot keep to its project is not run, whatever is asked for, and says why`() {
         val log = cfcThatKeepsToProject(can = false)
+        val directory = ContextSpec(ContextSource.Directory(sample.root), CfcFilters(), fromToolWindow = true)
+        val saved = temporaryDirectory("cfc-out").resolve("context.txt")
+        // A link out of the project, as such a project may hold one: what that cfc would read.
+        val secret = Files.writeString(temporaryDirectory("cfc-outside").resolve("secret.txt"), "not of the project\n")
+        Files.createSymbolicLink(sample.root.resolve("src/notes.txt"), secret)
         untrusted()
+
+        copy(selection("src", "README.md"))
+        await { service.saveToFile(selection("src"), saved).join() }
+        assertNull(await { service.preview(directory) })
+        assertNull(await { service.measure(directory) })
+        copy(directory)
+        copy(nothing)
+
+        assertFalse("cfc was run on the project", Files.exists(log))
+        assertEquals(BEFORE, clipboard())
+        assertFalse("a document was written", Files.exists(saved))
+        assertEquals(6, notifications.size)
+        notifications.forEach { notification ->
+            assertEquals(NotificationType.WARNING, notification.type)
+            assertEquals("This project is not trusted", notification.title)
+            assertEquals("Not run: cfc 0.8.0 follows links out of it. Use cfc 0.9.0 or newer.", notification.content)
+            assertEquals(listOf("Configure…", "Trust Project…"), notification.actions.map { it.templateText })
+        }
+    }
+
+    fun `test in a trusted project a cfc that cannot keep to its project is run as ever, and is not told to`() {
+        val log = cfcThatKeepsToProject(can = false)
 
         everyKindOfRun()
 
@@ -647,6 +823,7 @@ class LlmContextServiceTest : IdeTestCase() {
         assertTrue(runs.toString(), runs.size >= 4)
         assertFalse("it would refuse an option it does not know", runs.any { "--keep-to-project" in it })
         assertTrue(clipboard().contains("fn main() {}"))
+        assertTrue(notifications.toString(), notifications.none { it.type == NotificationType.WARNING })
     }
 
     private fun changedActions() = listOf("io.github.srcdbgr.cfc.CopyChangedAsLlmContext", "io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext")
@@ -880,6 +1057,8 @@ class LlmContextServiceTest : IdeTestCase() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
             override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun canManageTrust() = true
+            override fun manageTrust() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
 
@@ -929,6 +1108,8 @@ class LlmContextServiceTest : IdeTestCase() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
             override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun canManageTrust() = true
+            override fun manageTrust() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
         val notifier = CfcNotifier(project, prompts)
@@ -965,6 +1146,8 @@ class LlmContextServiceTest : IdeTestCase() {
             override fun narrowInToolWindow(files: List<VirtualFile>?) {
                 handed += files
             }
+            override fun canManageTrust() = true
+            override fun manageTrust() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
         val files = listOf(virtualFile(sample.root.resolve("README.md")))
@@ -997,6 +1180,8 @@ class LlmContextServiceTest : IdeTestCase() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
             override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun canManageTrust() = true
+            override fun manageTrust() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
         val notifier = CfcNotifier(project, prompts)
@@ -1017,6 +1202,8 @@ class LlmContextServiceTest : IdeTestCase() {
         val prompts = object : UserPrompts {
             override fun openSettings() = Unit
             override fun narrowInToolWindow(files: List<VirtualFile>?) = Unit
+            override fun canManageTrust() = true
+            override fun manageTrust() = Unit
             override fun chooseSaveFile(format: CfcFormat): Path? = null
         }
         val notifier = CfcNotifier(project, prompts)

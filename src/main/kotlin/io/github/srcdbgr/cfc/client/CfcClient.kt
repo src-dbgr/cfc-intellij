@@ -9,6 +9,7 @@ import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.FileFilter
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
+import io.github.srcdbgr.cfc.client.model.VersionInfo
 
 /**
  * The cfc client: the commands of cfc as suspending functions with typed arguments, results and
@@ -21,6 +22,9 @@ import io.github.srcdbgr.cfc.client.model.ProgressEvent
 class CfcClient(private val binaries: CfcBinaryProvider, private val executor: CfcExecutor) {
     /** What the cfc in use can do: what a caller may ask of it. Asked of the executable once; see [CfcBinaryProvider]. */
     suspend fun capabilities(): CfcCapabilities = binaries.binary().capabilities
+
+    /** What the cfc in use says of itself: its version, and with it what it can do. Asked of the executable once, like [capabilities]. */
+    suspend fun version(): VersionInfo = binaries.binary().version
 
     /** @param keep which of the listed files the result holds */
     suspend fun concat(command: CfcCommand.Concat, keep: FileFilter, onProgress: ((ProgressEvent) -> Unit)? = null): ConcatResult =
