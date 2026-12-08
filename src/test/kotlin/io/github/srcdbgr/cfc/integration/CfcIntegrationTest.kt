@@ -571,7 +571,7 @@ class CfcIntegrationTest {
         // A cfc that announces an ability the plugin has a use for runs through the other branch of the
         // tests above; this only keeps the names in view when the bundled version is raised.
         val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION + CfcCapabilities.IGNORE_FILES_ABOVE +
-            CfcCapabilities.CHANGED + CfcCapabilities.TOKEN_BUDGET
+            CfcCapabilities.CHANGED + CfcCapabilities.TOKEN_BUDGET + CfcCapabilities.KEEP_TO_PROJECT
         println("cfc ${binary.version.version} features: ${binary.version.features}; unknown to the plugin: ${binary.version.features - known}")
     }
 
@@ -700,7 +700,7 @@ class CfcIntegrationTest {
         assertEquals(project.root.toString(), failure.error.path)
     }
 
-    // --- a run that keeps to its project (a cfc that can; none is bundled yet) ---------------------
+    // --- a run that keeps to its project (a cfc that can: 0.9.0, as the bundled one) ---------------
 
     @Test
     fun `a run that keeps to its project has the folder that was chosen for its root, and the ignore files of the repository above it still apply`() = runBlocking<Unit> {

@@ -566,6 +566,29 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertTrue(clipboard().contains("fn main() {}"))
     }
 
+    fun `test in a project that is not trusted a link that leads out of the project is not read, by the cfc under test`() {
+        assumeTrue("the cfc under test cannot be told to keep to its project", capabilities().keepToProject)
+        assumeFalse("links are made as on Unix", SystemInfo.isWindows)
+        val secret = Files.writeString(temporaryDirectory("cfc-outside").resolve("secret.txt"), "not of the project\n")
+        Files.createSymbolicLink(sample.root.resolve("src/notes.txt"), secret)
+        // Trusted, cfc reads the link like any file: that is what the option is asked for.
+        copy(selection("src"))
+        assertTrue(clipboard(), clipboard().contains("not of the project"))
+        notifications.clear()
+        untrusted()
+
+        copy(selection("src"))
+
+        assertTrue(clipboard(), clipboard().contains("fn main() {}"))
+        assertFalse("the link was followed out of the project", clipboard().contains("not of the project"))
+        // Named among what was skipped, with its reason (shortened in its middle, as a notification is small).
+        assertTrue(notifications.single().content, Regex(".*<br>Skipped 1: notes\\.txt \\(lin.* the project\\)").matches(notifications.single().content))
+        // And the tool window says the same of it before anything is copied.
+        val plan = checkNotNull(await { service.preview(ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters(), fromToolWindow = true)) })
+        assertEquals(SkipReason.LINK_OUT_OF_PROJECT, plan.files.single { it.relativePath == "notes.txt" }.skipped?.reason)
+        assertEquals("the root is the folder that was chosen", sample.root.resolve("src").toString(), plan.root)
+    }
+
     fun `test in a trusted project no run is told to keep to it`() {
         val log = cfcThatKeepsToProject()
 
