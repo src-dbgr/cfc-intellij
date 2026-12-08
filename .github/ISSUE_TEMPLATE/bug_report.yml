@@ -1,0 +1,75 @@
+name: Bug report
+description: Something the plugin does wrong, or does not do.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. A vulnerability is not reported here but
+        [privately](https://github.com/src-dbgr/cfc-intellij/security/advisories/new).
+  - type: input
+    id: ide
+    attributes:
+      label: IDE and version
+      description: As under Help | About (on macOS, in the menu of the IDE), with the build number if you have it.
+      placeholder: IntelliJ IDEA 2026.3.1, build IU-263.12345.67
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: As under Settings | Plugins | Installed, "CFC LLM Context".
+      placeholder: 1.2.3
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: With its version and the processor.
+      placeholder: macOS 26.1, arm64
+    validations:
+      required: true
+  - type: textarea
+    id: cfc
+    attributes:
+      label: cfc in use
+      description: The bundled one, or one of your own (a path is set under Settings | Tools | cfc). For one of your own, please paste what `cfc version --json` says.
+      placeholder: bundled
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What was selected, which action was run, and with which settings if they differ from the defaults.
+      placeholder: |
+        1. Select … in the Project view
+        2. Copy as LLM Context
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What should have happened.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What happened instead, with the text of the notification if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: If there is an error, the lines of the log that belong to it (Help | Show Log in Finder, Explorer or Files). Please leave out what is private.
+      render: text
+    validations:
+      required: false
