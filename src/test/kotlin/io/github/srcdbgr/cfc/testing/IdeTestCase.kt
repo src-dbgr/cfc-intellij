@@ -26,14 +26,16 @@ abstract class IdeTestCase : BasePlatformTestCase()
  * of a test that failed.
  *
  * It holds wherever in a test the assumption is made: in `setUp`, in the test, in what the test
- * calls. `tearDown` is run all the same.
+ * calls. `tearDown` is run all the same, and what fails there fails the test: the platform hands
+ * it on as suppressed by the assumption (something left behind, a project that was not closed),
+ * and a test that is skipped with that is none that only assumed too much.
  */
 class SkippingByAssumption(testClass: Class<*>) : JUnit38ClassRunner(testClass) {
     override fun createAdaptingListener(notifier: RunNotifier): TestListener {
         val reporting = super.createAdaptingListener(notifier)
         return object : TestListener by reporting {
             override fun addError(test: Test, e: Throwable) {
-                if (e is AssumptionViolatedException) notifier.fireTestAssumptionFailed(Failure(describe(test), e)) else reporting.addError(test, e)
+                if (e is AssumptionViolatedException && e.suppressed.isEmpty()) notifier.fireTestAssumptionFailed(Failure(describe(test), e)) else reporting.addError(test, e)
             }
         }
     }
