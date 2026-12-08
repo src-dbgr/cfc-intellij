@@ -197,18 +197,31 @@ where the `cfc` in use has them, and say so where it has not.
   and say why, a call that arrives all the same is answered with a notification before anything
   is read or asked, and `LlmContextService` makes no run with `ChangedFiles` there, whoever asks.
   Every other run of the plugin starts no program but `cfc`.
-- **Every other run is made in a project that is not trusted as well, and keeps to it where `cfc`
-  can.** Copy, Save, Preview and Count start `cfc` and nothing else, so they are not withheld. But
-  `cfc` reads a symbolic link to a file wherever it leads, and a project that is not trusted may
-  hold one that leads to a file of the user's. So `ContextRequestResolver` asks for
-  `keepToProject` for every request in such a project, if the `cfc` in use has the ability
-  (`CfcCapabilities.keepToProject`, `keep_to_project`), `ContextGenerator` carries it into every
-  run of the request (also the plan that only resolves folders), and `CfcArguments` writes the
-  option. The ability came with `cfc` 0.9.0: its name is one constant in `CfcCapabilities`, the
-  name of the option one in `CfcArguments`. The root of such a run is the one of every other run
-  (the folder that was chosen): `cfc` applies the ignore files above it all the same. A `cfc`
-  without it is run as ever, as the plugin cannot do its work, and the README says that links out
-  of the project are read then.
+- **Every other run is made in a project that is not trusted as well, and keeps to it; a `cfc`
+  that cannot is not run there.** Copy, Save, Preview and Count start `cfc` and nothing else, so
+  they are not withheld. But `cfc` reads a symbolic link to a file wherever it leads, and a
+  project that is not trusted may hold one that leads to a file of the user's. So
+  `ContextRequestResolver` asks for `keepToProject` for every request in such a project,
+  `ContextGenerator` carries it into every run of the request (also the plan that only resolves
+  folders), and `CfcArguments` writes the option. The ability came with `cfc` 0.9.0
+  (`CfcCapabilities.keepToProject`, `keep_to_project`): its name and that version are constants
+  in `CfcCapabilities`, the name of the option is one in `CfcArguments`. The root of such a run
+  is the one of every other run (the folder that was chosen): `cfc` applies the ignore files
+  above it all the same. A `cfc` without the ability (one of the user's own, from before 0.9.0)
+  would read such a link and does not know the option, so, as the documentation of `cfc` asks of
+  an editor integration, it is not run on such a project at all: the resolver answers
+  `CannotKeepToProject` first, before it looks at the selection, and for every request alike.
+  Every run of the plugin is of a request the resolver made, so there is none that is made in a
+  project that is not trusted without the option. `LlmContextService` then shows one notification
+  (the version in use, the version it takes) with two actions: the settings, where clearing the
+  path brings the bundled `cfc` back, and "Trust Project…" (`UserPrompts.manageTrust`). That one
+  runs the action of the platform that asks for the trust, by its id (`ShowTrustProjectDialog`):
+  the dialog behind it (`TrustedProjectsDialog`) is internal API in recent IDEs, and the plugin
+  neither asks the question in words of its own nor trusts a project itself. The action is told
+  the project by a component that names it and nothing else, not by whatever window has the
+  focus, which may belong to another project; if the action is not there for the project all the
+  same, that is logged. Either action expires the notification. In an IDE without that action
+  the notification offers the settings only. Nothing is planned, copied or written.
 - **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
   follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
   each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if

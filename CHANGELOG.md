@@ -6,6 +6,17 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+### Security
+
+- A `cfc` of your own that is older than 0.9.0 is no longer run in a project that is not trusted.
+  It cannot be told to keep to its project, and was run there without that: a symbolic link in
+  the project that leads to a file of yours outside of it (`notes.txt -> ~/.aws/credentials`)
+  was embedded like any other file, and so reached the clipboard or the saved document. Copy,
+  Save, Preview and Count Tokens now do nothing there with such a `cfc`, and a notification says
+  which version is in use and which it takes, with actions to open the settings and to trust the
+  project. Clear the path to `cfc` in the settings to use the bundled one, which keeps to the
+  project. Trusted projects, and the bundled `cfc`, are not affected.
+
 ## [0.2.1] - 2026-12-08
 
 ### Security
