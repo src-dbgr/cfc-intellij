@@ -310,8 +310,6 @@ does not reach.
 
 - [`docs/architecture.md`](docs/architecture.md): the layers and the decisions behind them.
 - [`CHANGELOG.md`](CHANGELOG.md)
-- [`docs/publishing.md`](docs/publishing.md): signing, the first upload to JetBrains Marketplace, and how a
-  release is made.
 - [`docs/cli.md` of cfc](https://github.com/src-dbgr/context-file-concat/blob/main/docs/cli.md): the
   interface the plugin talks to.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how to build, test and propose a change.

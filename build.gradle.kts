@@ -149,7 +149,7 @@ intellijPlatform {
     }
 
     // Signing and publishing take what they need from the environment, and from nowhere else: no key, no
-    // certificate and no token is ever in the repository or in a Gradle property (docs/publishing.md).
+    // certificate and no token is ever in the repository or in a Gradle property.
     // The key and the certificate are given as their files are, with their line ends.
     signing {
         certificateChain = providers.environmentVariable(ReleaseRules.CERTIFICATE_CHAIN)
@@ -209,7 +209,7 @@ tasks {
     // release) is not to fail for it. Publishing is another matter, see publishPlugin below.
     signPlugin {
         val certificateChain = providers.environmentVariable(ReleaseRules.CERTIFICATE_CHAIN)
-        onlyIf("${ReleaseRules.CERTIFICATE_CHAIN} is set (see docs/publishing.md)") { ReleaseRules.isSet(certificateChain.orNull) }
+        onlyIf("${ReleaseRules.CERTIFICATE_CHAIN} is set") { ReleaseRules.isSet(certificateChain.orNull) }
         // -PpluginArchive=<zip> signs (and so publishes) a zip that is already built, instead of building one:
         // the release workflow signs the very file that its build job tested and verified.
         providers.gradleProperty("pluginArchive").orNull?.let { archiveFile = file(it) }

@@ -2,7 +2,6 @@ name: Release
 
 # A tag v<version> releases that version: it is built, tested and verified, signed, published on
 # JetBrains Marketplace, and attached to a GitHub release with its change notes.
-# What has to be there before the first run is in docs/publishing.md.
 
 on:
   push:
@@ -44,8 +43,7 @@ jobs:
         with:
           fetch-depth: 0 # the history, to see whether the tag is on main
       - name: Check that the tag is on main
-        # A release is a commit of main. (A check a workflow makes of itself holds only as long as nobody
-        # changes the workflow; docs/publishing.md says how the repository can enforce the same.)
+        # A release is a commit of main.
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$GITHUB_REF_NAME is not a commit of main."
@@ -101,9 +99,6 @@ jobs:
     name: Sign and publish
     needs: build
     runs-on: ubuntu-latest
-    # The secrets may be kept in an environment of this name, which can be limited to v* tags and can ask
-    # for an approval (docs/publishing.md). GitHub creates an environment that does not exist yet, empty
-    # and without rules, and the job then uses the secrets of the repository as before.
     environment: release
     env:
       ARCHIVE: plugin/distributions/cfc-intellij-${{ needs.build.outputs.version }}.zip
