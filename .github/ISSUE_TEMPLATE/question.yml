@@ -1,0 +1,18 @@
+name: Question
+description: How something works, or whether the plugin can do it.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        What the plugin does is described in the
+        [README](https://github.com/src-dbgr/cfc-intellij#readme); a question it leaves open is welcome
+        here. A vulnerability is not reported here but
+        [privately](https://github.com/src-dbgr/cfc-intellij/security/advisories/new).
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: With the IDE and the version of the plugin, if the answer may depend on them.
+    validations:
+      required: true

@@ -10,6 +10,10 @@ Concatenator), a command-line tool that ships with the plugin. The plugin runs `
 and implements none of its logic: which files are taken, how they are decoded and what a document
 looks like is decided by `cfc`, in the IDE exactly as at a shell.
 
+The same for Visual Studio Code is the extension
+[CFC LLM Context](https://marketplace.visualstudio.com/items?itemName=src-dbgr.cfc-llm-context)
+([source](https://github.com/src-dbgr/cfc-vscode)), which runs the same `cfc`.
+
 | Copy a selection | What was copied | Narrow it down first |
 | --- | --- | --- |
 | ![Copy as LLM Context in the context menu of the Project view](docs/screenshots/context-menu.png) | ![The notification after copying: files, size and tokens](docs/screenshots/notification.png) | ![The LLM Context tool window with a preview of the files](docs/screenshots/tool-window.png) |
@@ -241,16 +245,12 @@ Needs a JDK 21 (Gradle downloads one if none is installed) and a network connect
 build. Gradle comes with the wrapper.
 
 ```sh
-./gradlew build          # compile, test
 ./gradlew buildPlugin    # build/distributions/cfc-intellij-<version>.zip
-./gradlew verifyPlugin   # JetBrains Plugin Verifier against the IDEs listed in build.gradle.kts
-./gradlew runIde         # IntelliJ IDEA 2025.1 with the plugin, in a sandbox
-./gradlew runLocalIde -PlocalIdePath="/Applications/IntelliJ IDEA.app"   # the same in an IDE installed here
+./gradlew runIde         # the IDE the plugin is compiled against, with the plugin, in a sandbox
 ```
 
-The tests run the bundled `cfc` of the machine they run on. `CFC_TEST_BINARY=/path/to/cfc` makes
-them run another one (needed where none is bundled, e.g. Linux arm64; without it the tests that
-need a `cfc` are skipped there).
+Everything else (the tests, the checks of the workflow, the Plugin Verifier, an IDE installed
+here) is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## How `cfc` is bundled and verified
 
@@ -314,6 +314,8 @@ does not reach.
   release is made.
 - [`docs/cli.md` of cfc](https://github.com/src-dbgr/context-file-concat/blob/main/docs/cli.md): the
   interface the plugin talks to.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to build, test and propose a change.
+- [`SECURITY.md`](SECURITY.md): how to report a vulnerability, privately.
 
 ## License
 
