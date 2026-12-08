@@ -43,6 +43,12 @@ data class CfcCapabilities(val features: Set<String>) {
      */
     val tokenBudget: Boolean get() = TOKEN_BUDGET in features
 
+    /**
+     * A run can be told to keep to its project: a symbolic link that leads out of the root is not
+     * read, nor is what is no regular file. Without it cfc reads a link to a file wherever it leads.
+     */
+    val keepToProject: Boolean get() = KEEP_TO_PROJECT in features
+
     companion object {
         /** `--files-from`, `--progress` and `--include-document`: what every invocation of the client relies on. */
         val REQUIRED: Set<String> = setOf("files_from", "progress", "include_document")
@@ -55,5 +61,8 @@ data class CfcCapabilities(val features: Set<String>) {
         // The abilities of cfc 0.8.0.
         const val CHANGED: String = "changed"
         const val TOKEN_BUDGET: String = "token_budget"
+
+        // An ability that is on its way into cfc. Its name is this one constant, should it change.
+        const val KEEP_TO_PROJECT: String = "keep_to_project"
     }
 }

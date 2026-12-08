@@ -1,5 +1,6 @@
 package io.github.srcdbgr.cfc.client.json
 
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcError
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
@@ -625,5 +626,12 @@ class CfcJsonTest {
         assertEquals(1, keepsNothing.deletedCount)
         assertEquals(0, keepsNothing.overBudgetCount)
         assertEquals(0, result(concat, "budget-concat.json").deletedCount)
+    }
+    @Test
+    fun `a cfc that can keep to its project says so in its features, and none so far does`() {
+        val later = Fixtures.text("changes-version.json").replace("\"token_budget\"", "\"token_budget\",\"${CfcCapabilities.KEEP_TO_PROJECT}\"")
+
+        assertTrue((CfcJson.parseOutput(CfcCommand.Version, later) as CfcOutput.Success).result.capabilities.keepToProject)
+        listOf("version.json", "next-version.json", "changes-version.json").forEach { assertFalse(it, result(CfcCommand.Version, it).capabilities.keepToProject) }
     }
 }

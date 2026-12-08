@@ -24,6 +24,7 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.ui.formatComboBox
 import io.github.srcdbgr.cfc.ui.listField
+import io.github.srcdbgr.cfc.ui.plainText
 import io.github.srcdbgr.cfc.ui.sizeField
 
 /** Which of the sections of the form that are folded by default are open. */
@@ -126,7 +127,8 @@ class ContextForm(
                 radioButton(CfcBundle.message("toolwindow.source.selection"), ScopeMode.PROJECT_VIEW_SELECTION)
             }
             row {
-                givenFiles = radioButton("", ScopeMode.GIVEN_FILES).component
+                // Its text begins with the name of a file: text, whatever that name begins with.
+                givenFiles = radioButton("", ScopeMode.GIVEN_FILES).component.plainText()
             }.visibleIf(hasGivenFiles)
         }.bind(::scopeMode)
 

@@ -44,6 +44,12 @@ data class ContextRequest(
      * ([CfcCapabilities.tokenBudget]).
      */
     val tokenBudget: Long? = null,
+    /**
+     * Read nothing outside of the root of the scope: no symbolic link is followed out of it. For
+     * a project whose files are not trusted to be what they seem. Only for a cfc that can
+     * ([CfcCapabilities.keepToProject]).
+     */
+    val keepToProject: Boolean = false,
 )
 
 typealias ProgressListener = (ProgressEvent) -> Unit
@@ -176,9 +182,11 @@ class ContextGenerator(private val client: CfcClient) {
 
     private suspend fun resolve(request: ContextRequest, onProgress: ProgressListener?): Resolved {
         val filters = request.filters.copy(ignorePatterns = (request.alwaysIgnore + request.filters.ignorePatterns).distinct())
+        // Whether a run keeps to its project holds for every run of the request, also for a plan that only resolves folders.
+        val options = CfcOptions(request.scope.root, files = null, filters, keepToProject = request.keepToProject)
         val resolved = when (val scope = request.scope) {
-            is ContextScope.Directory -> Resolved(CfcOptions(scope.root, files = null, filters), selectsFiles = null)
-            is ContextScope.Selection -> resolveSelection(scope, filters, request.capabilities, onProgress)
+            is ContextScope.Directory -> Resolved(options, selectsFiles = null)
+            is ContextScope.Selection -> resolveSelection(scope, options, request.capabilities, onProgress)
         }
         // What narrows the run of a scope down, whatever the scope is: added last, so that a plan that only
         // resolves the folders of a selection (above) lists every file below them, changed or not, fitting or not.
@@ -220,17 +228,12 @@ class ContextGenerator(private val client: CfcClient) {
      */
     private suspend fun resolveSelection(
         scope: ContextScope.Selection,
-        filters: CfcFilters,
+        ofRoot: CfcOptions,
         capabilities: CfcCapabilities,
         onProgress: ProgressListener?,
     ): Resolved {
-        val restrictTree = filters.includeTree && capabilities.treeSelection
-        val options = CfcOptions(
-            root = scope.root,
-            files = null,
-            filters = filters.copy(includeTree = restrictTree),
-            treeOfSelection = restrictTree,
-        )
+        val restrictTree = ofRoot.filters.includeTree && capabilities.treeSelection
+        val options = ofRoot.copy(filters = ofRoot.filters.copy(includeTree = restrictTree), treeOfSelection = restrictTree)
         if (capabilities.directoriesInFiles || scope.directories.isEmpty()) {
             return Resolved(options.copy(files = scope.files + scope.directories), selectsFiles = null)
         }
