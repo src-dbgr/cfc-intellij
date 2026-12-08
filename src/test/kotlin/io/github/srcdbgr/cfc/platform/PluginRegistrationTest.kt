@@ -8,7 +8,6 @@ import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.openapi.wm.ToolWindowEP
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.CfcIcons
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.actions.CopyAsLlmContextAction
@@ -17,12 +16,13 @@ import io.github.srcdbgr.cfc.actions.CopyChangedSinceAsLlmContextAction
 import io.github.srcdbgr.cfc.actions.SaveLlmContextAsAction
 import io.github.srcdbgr.cfc.notification.UserPrompts
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 import io.github.srcdbgr.cfc.toolwindow.LlmContextToolWindowFactory
 import io.github.srcdbgr.cfc.ui.IdeUserPrompts
 import javax.swing.KeyStroke
 
 /** What `plugin.xml` declares is what the code refers to, and it loads. */
-class PluginRegistrationTest : BasePlatformTestCase() {
+class PluginRegistrationTest : IdeTestCase() {
     fun `test the actions are registered with their texts`() {
         val actions = ActionManager.getInstance()
 

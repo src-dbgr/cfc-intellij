@@ -21,7 +21,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.TestActionEvent
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcPlugin
@@ -57,6 +56,7 @@ import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.testing.Fixtures
 import io.github.srcdbgr.cfc.testing.Git
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
@@ -80,7 +80,7 @@ import org.junit.Assume.assumeTrue
  * The sample project is a repository of its own (it has a `.git`), so that what lies above the
  * temporary directory of the machine has no say in which root a selection gets.
  */
-class LlmContextServiceTest : BasePlatformTestCase() {
+class LlmContextServiceTest : IdeTestCase() {
     private lateinit var sample: SampleProject
     private val notifications = CopyOnWriteArrayList<Notification>()
     private val service get() = LlmContextService.getInstance(project)
@@ -396,6 +396,16 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertFalse(content, content.any { it == '\n' || it == '\u202E' })
     }
 
+    /**
+     * A file of that name in [directory], as far as there can be one: no name of a file holds a `/`, and
+     * on Windows none holds `<`, `>`, `"` or a line end either. (A path of such a name is refused there
+     * before it is one, so no notification is ever asked to show it.)
+     */
+    private fun fileNamed(directory: String, name: String): Path {
+        val inNoName = if (SystemInfo.isWindows) "/\u0000<>\"\n" else "/\u0000"
+        return Path.of(directory).resolve(name.map { if (it in inNoName) '_' else it }.joinToString(""))
+    }
+
     fun `test the names and words of somebody else are text in every notification`() {
         val notifier = CfcNotifier(project, project.getService(UserPrompts::class.java))
         fun skipped(name: String) = FileEntry("/p/$name", name, shown("p/$name"), null, inDocument = false, Skipped(SkipReason.OTHER, name))
@@ -409,11 +419,11 @@ class LlmContextServiceTest : BasePlatformTestCase() {
             )
             notifier.copied(result)
             notifier.copied(result, ChangedFiles(since = text))
-            notifier.saved(result, Path.of("/out").resolve(text.replace('/', '_').replace('\u0000', '_')))
+            notifier.saved(result, fileNamed("/out", text))
             notifier.nothingToEmbed(emptyDirectories = listOf("p/$text"), ignoreFilesAbove = emptyList())
             notifier.nothingToEmbed(emptyDirectories = emptyList(), ignoreFilesAbove = listOf("/home/$text/.gitignore"))
             notifier.nothingToEmbed(emptyList(), emptyList(), changed = ChangedFiles(since = text))
-            notifier.severalRoots(listOf(Path.of("/a").resolve(text.replace('/', '_')), Path.of("/b")))
+            notifier.severalRoots(listOf(fileNamed("/a", text), Path.of("/b")))
             notifier.failed(CfcFailedException(CfcError(CfcErrorKind.GIT, "git", message = text), exitCode = 1))
             notifier.failed(CfcFailedException(CfcError(CfcErrorKind.USAGE, "usage", message = text), exitCode = 2))
             notifier.failed(CfcBinaryException(BinaryProblem.NotRunnable("/opt/$text", detail = text)))
