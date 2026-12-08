@@ -18,9 +18,15 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
   wherever the plugin shows a name or a message that is not its own: `invoice\u202Efdp.exe`. A
   joiner between two characters that show stays, so a family emoji and a Persian or Hindi name
   read as they are.
-- In a project that is not trusted, every run is told to keep to the project, by a `cfc` that
-  can be (`keep_to_project`): a symbolic link that leads out of the project is then not read.
-  The bundled `cfc` cannot yet; the README says what that means.
+- In a project that is not trusted, every run (Copy, Save, Preview, Count Tokens) is made with
+  `--keep-to-project`: a symbolic link that leads out of the project is reported as skipped and
+  not read, where it was embedded like any other file before. The ignore files of the repository
+  apply as ever. That takes `cfc` 0.9.0, which is bundled; with an older `cfc` of your own such
+  links are still read, as the README says.
+
+### Changed
+
+- Bundles `cfc` 0.9.0.
 
 ### Fixed
 

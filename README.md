@@ -61,9 +61,10 @@ in safe mode as well. But `cfc` reads a symbolic link to a file wherever it lead
 project that points to a file of yours outside of it (`notes.txt -> ~/.ssh/config`) is embedded
 like any other file, and the document then holds that file. A `cfc` that can be told to keep to
 its project (it says so: `keep_to_project`) is told so for every run in a project that is not
-trusted: such a link is then reported as skipped and not read. The bundled `cfc` cannot yet, so
-with it, look at the list of files (Preview) before you paste a document of a project you do
-not trust.
+trusted: such a link is then reported as skipped ("link out of the project") and not read, and
+the ignore files of the repository apply as ever. The bundled `cfc` can (0.9.0 and newer). With
+an older `cfc` of your own the links are read as in a trusted project: look at the list of
+files (Preview) before you paste a document of a project you do not trust.
 
 Names of files, and whatever else comes from a repository or from `cfc`, are shown as text
 everywhere: never as HTML, and with characters that do not show (a line end, a change of the
