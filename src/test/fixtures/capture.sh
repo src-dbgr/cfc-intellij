@@ -78,9 +78,11 @@ fi
 if $KEEP; then
   "$CFC" version --json | grep -q '"keep_to_project"' || { echo "$CFC cannot be told to keep to its project" >&2; exit 1; }
   save keep-version.json 1 "$CFC" version --json
-  # A link that leads out of the project, to a file beside it.
+  # A link that leads out of the project, to a file beside it. Its target is written relative to the
+  # project: the size cfc reports of a link is the length of that text, which must not be the length
+  # of a temporary directory of this machine.
   printf 'not of the project\n' > "$WORK/outside.txt"
-  ln -s "$WORK/outside.txt" "$P/notes.txt"
+  ln -s ../outside.txt "$P/notes.txt"
   save keep-plan.json 1 "$CFC" plan "$P" --json --keep-to-project
   save keep-concat.json 1 "$CFC" concat "$P" --json --keep-to-project "${T[@]}"
   exit 0

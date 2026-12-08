@@ -700,7 +700,7 @@ class CfcIntegrationTest {
         assertEquals(project.root.toString(), failure.error.path)
     }
 
-    // --- a run that keeps to its project (a cfc that can: 0.9.0, as the bundled one) ---------------
+    // --- a run that keeps to its project (a cfc that can: 0.9.0 or newer) --------------------------
 
     @Test
     fun `a run that keeps to its project has the folder that was chosen for its root, and the ignore files of the repository above it still apply`() = runBlocking<Unit> {

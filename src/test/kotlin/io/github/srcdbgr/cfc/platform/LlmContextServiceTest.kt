@@ -26,6 +26,7 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
 import io.github.srcdbgr.cfc.client.model.CfcError
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
@@ -44,9 +45,11 @@ import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
 import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.CfcService
+import io.github.srcdbgr.cfc.services.ContextRequestResolver
 import io.github.srcdbgr.cfc.services.ContextSource
 import io.github.srcdbgr.cfc.services.ContextSpec
 import io.github.srcdbgr.cfc.services.LlmContextService
+import io.github.srcdbgr.cfc.services.RequestResolution
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
@@ -587,6 +590,31 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         val plan = checkNotNull(await { service.preview(ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters(), fromToolWindow = true)) })
         assertEquals(SkipReason.LINK_OUT_OF_PROJECT, plan.files.single { it.relativePath == "notes.txt" }.skipped?.reason)
         assertEquals("the root is the folder that was chosen", sample.root.resolve("src").toString(), plan.root)
+    }
+
+    /**
+     * The decision itself, where it is made and without a process: so on every system, also where
+     * no script can stand in for a cfc. (What becomes of the request, the tests of the generator
+     * and of the arguments say, which run everywhere as well.)
+     */
+    fun `test a request keeps to its project if the project is not trusted and the cfc can be told so, and in no other case`() {
+        fun keeps(can: Boolean): Boolean {
+            val features = CfcCapabilities.REQUIRED + CfcCapabilities.IGNORE_FILES_ABOVE + listOfNotNull(CfcCapabilities.KEEP_TO_PROJECT.takeIf { can })
+            val resolver = ContextRequestResolver(project, capabilities = { CfcCapabilities(features) })
+            val ofSelection = await { resolver.resolve(selection("src", "README.md")) } as RequestResolution.Resolved
+            val ofDirectory = await { resolver.resolve(ContextSpec(ContextSource.Directory(sample.root.resolve("src")), CfcFilters())) } as RequestResolution.Resolved
+            // The root is the one of any other request: the repository of the selection, the folder that was named.
+            assertEquals(sample.root, ofSelection.request.scope.root)
+            assertEquals(sample.root.resolve("src"), ofDirectory.request.scope.root)
+            assertEquals(ofSelection.request.keepToProject, ofDirectory.request.keepToProject)
+            return ofSelection.request.keepToProject
+        }
+
+        assertFalse("trusted, with a cfc that can", keeps(can = true))
+        assertFalse("trusted, with a cfc that cannot", keeps(can = false))
+        untrusted()
+        assertTrue("not trusted, with a cfc that can", keeps(can = true))
+        assertFalse("not trusted, with a cfc that cannot: it would refuse the option", keeps(can = false))
     }
 
     fun `test in a trusted project no run is told to keep to it`() {
