@@ -206,8 +206,9 @@ where the `cfc` in use has them, and say so where it has not.
   run of the request (also the plan that only resolves folders), and `CfcArguments` writes the
   option. The ability came with `cfc` 0.9.0: its name is one constant in `CfcCapabilities`, the
   name of the option one in `CfcArguments`. The root of such a run is the one of every other run
-  (the folder that was chosen): `cfc` applies the ignore files above it all the same. A `cfc` without it is run as ever, as the plugin
-  cannot do its work, and the README says that links out of the project are read then.
+  (the folder that was chosen): `cfc` applies the ignore files above it all the same. A `cfc`
+  without it is run as ever, as the plugin cannot do its work, and the README says that links out
+  of the project are read then.
 - **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
   follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
   each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
