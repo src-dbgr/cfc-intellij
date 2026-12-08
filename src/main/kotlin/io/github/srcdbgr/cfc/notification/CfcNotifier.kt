@@ -12,6 +12,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.CfcPlugin
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
 import io.github.srcdbgr.cfc.client.model.CfcException
 import io.github.srcdbgr.cfc.client.model.CfcFailedException
@@ -134,6 +135,28 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     fun changesUnsupported() {
         val notification = create(CfcBundle.message("notification.changes.unsupported.title"), CfcBundle.message("notification.changes.unsupported.text"), NotificationType.WARNING)
         notification.addAction(settingsAction())
+        notification.notify(project)
+    }
+
+    /**
+     * The project is not trusted, and the cfc in use (one of the user's own, from before it could)
+     * cannot keep a run to its project: nothing was run. What can be done about it is in the
+     * actions: use another cfc (the bundled one, by clearing the path), or trust the project, where
+     * the IDE has a way to ask for that.
+     *
+     * @param version the version the cfc in use says it is: what a program said, and shown as such
+     */
+    fun untrustedUnsupported(version: String) {
+        val text = CfcBundle.message(
+            "notification.untrusted.unsupported.text",
+            Presentation.html(Presentation.brief(version, MAX_NAME_LENGTH)),
+            CfcCapabilities.KEEP_TO_PROJECT_VERSION,
+        )
+        val notification = create(CfcBundle.message("notification.untrusted.unsupported.title"), text, NotificationType.WARNING)
+        notification.addAction(settingsAction())
+        if (prompts.canManageTrust()) {
+            notification.addAction(NotificationAction.createSimple(CfcBundle.message("notification.action.trust")) { prompts.manageTrust() })
+        }
         notification.notify(project)
     }
 

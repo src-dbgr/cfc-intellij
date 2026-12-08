@@ -5,6 +5,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.client.model.CfcCapabilities
+import io.github.srcdbgr.cfc.client.model.VersionInfo
 import io.github.srcdbgr.cfc.context.ContextRequest
 import io.github.srcdbgr.cfc.context.ContextScopes
 import io.github.srcdbgr.cfc.context.ProjectPlaces
@@ -27,6 +28,14 @@ sealed interface RequestResolution {
 
     /** The changed files were asked for, and the cfc in use cannot tell them ([CfcCapabilities.changed]). */
     data object ChangesUnsupported : RequestResolution
+
+    /**
+     * The project is not trusted, and the cfc in use cannot keep a run to its project
+     * ([CfcCapabilities.keepToProject]): there is no run.
+     *
+     * @param version the version the cfc in use says it is
+     */
+    data class CannotKeepToProject(val version: String) : RequestResolution
 }
 
 /**
@@ -34,10 +43,14 @@ sealed interface RequestResolution {
  * (in a read action), the root is chosen for the cfc in use (which looks for the repository on
  * disk, off the UI thread), and what the settings say of every run is added: the patterns that are
  * always ignored, and the budget of tokens, for a cfc that keeps one.
+ *
+ * It is also the one place that decides whether a run keeps to its project, and whether there is
+ * a run at all where it has to and the cfc in use cannot: every run of the plugin is of a request
+ * that was resolved here.
  */
 class ContextRequestResolver(
     private val project: Project,
-    private val capabilities: suspend () -> CfcCapabilities,
+    private val cfc: suspend () -> VersionInfo,
     private val scopes: ContextScopes = ContextScopes(),
 ) {
     /**
@@ -49,7 +62,14 @@ class ContextRequestResolver(
     suspend fun resolve(spec: ContextSpec): RequestResolution {
         // Asked once: which root is right depends on whether the cfc in use reads the ignore files above its root,
         // and how the request is run on the rest of what it can do.
-        val capabilities = capabilities()
+        val cfc = cfc()
+        val capabilities = cfc.capabilities
+        // In a project that is not trusted a run reads nothing outside of its root: a link in a repository somebody
+        // else made may lead anywhere (notes.txt -> ~/.aws/credentials). A cfc that cannot keep to its root is not
+        // run there at all, as the documentation of cfc asks: it would read such a link, and does not know the
+        // option. Decided first, before anything of the project is looked at, and for every request alike.
+        val keepToProject = !ProjectTrust.isTrusted(project)
+        if (keepToProject && !capabilities.keepToProject) return RequestResolution.CannotKeepToProject(cfc.version)
         val ignoreFilesAbove = capabilities.ignoreFilesAbove
         if (spec.changes != null && !capabilities.changed) return RequestResolution.ChangesUnsupported
         val resolution = when (val source = spec.source) {
@@ -79,9 +99,7 @@ class ContextRequestResolver(
                         changed = spec.changes,
                         // A cfc that keeps no budget is not asked to: the setting then waits for one that does.
                         tokenBudget = settings.tokenBudget.takeIf { capabilities.tokenBudget },
-                        // In a project that is not trusted no link is followed out of it, by a cfc that can be told so.
-                        // One that cannot reads such a link as ever: the README says so.
-                        keepToProject = capabilities.keepToProject && !ProjectTrust.isTrusted(project),
+                        keepToProject = keepToProject,
                     ),
                 )
             }
