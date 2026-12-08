@@ -225,7 +225,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty()
+        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), Presentation.visible(it.encoding)) }.orEmpty()
         summarize(
             budget(counted = false, plan.tokenBudget, plan.overBudgetCount) + counts +
                 listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings),
@@ -240,7 +240,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             CfcBundle.message(
                 "toolwindow.summary.tokens",
                 Presentation.count(tokens.count),
-                tokens.encoding,
+                Presentation.visible(tokens.encoding),
                 Presentation.size(result.bytes),
                 result.embeddedCount,
                 result.skippedCount,

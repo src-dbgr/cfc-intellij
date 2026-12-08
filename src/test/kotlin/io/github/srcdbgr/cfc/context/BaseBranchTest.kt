@@ -256,4 +256,15 @@ class BaseBranchTest {
         write(".git/refs/heads/master", "0123456789012345678901234567890123456789\n")
         assertEquals("master", suggestion())
     }
+    @Test
+    fun `a name is judged character by character, also beyond the first 65,536 of them`() {
+        // A tag character, in which a text can be written that nobody sees; the fillers; half a character.
+        listOf("\uDB40\uDC41", "\uDB40\uDC01", "\u3164", "\u115F", "\u1160", "\u2800", "\uFFA0", "\uD83D").forEach { unseen ->
+            assertFalse(unseen.codePoints().toArray().joinToString { "U+%X".format(it) }, BaseBranch.isBranchName("ma${unseen}in"))
+        }
+        // A character of two places that shows is a character like any other.
+        assertTrue(BaseBranch.isBranchName("feature/😀"))
+        // What is suggested for somebody to confirm holds no joiner, wherever it stands.
+        assertFalse(BaseBranch.isBranchName("می\u200Cخواهم"))
+    }
 }

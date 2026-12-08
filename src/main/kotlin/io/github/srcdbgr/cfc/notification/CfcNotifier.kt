@@ -190,7 +190,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     private fun summary(result: ConcatResult): String = buildString {
         append(CfcBundle.message("notification.summary.files", result.embeddedCount))
         append(SEPARATOR).append(Presentation.size(result.bytes))
-        result.tokens?.let { append(SEPARATOR).append(CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding)) }
+        result.tokens?.let { append(SEPARATOR).append(CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), Presentation.html(it.encoding))) }
 
         // What a budget left out is a number, not names: it may be most of a project, and the tool window lists it.
         val budget = result.tokenBudget

@@ -476,4 +476,40 @@ class UserInterfaceTest : BasePlatformTestCase() {
         // A hidden character counts by what is shown of it.
         assertEquals(Presentation.brief("a\\u202E" + "b".repeat(40), 20), Presentation.brief("a\u202E" + "b".repeat(40), 20))
     }
+    fun `test a character beyond the first 65,536 is judged as the character it is, not by its two places`() {
+        // The tag characters spell a text nobody sees ("ASCII smuggling"): here "AB", after a visible name.
+        assertEquals("readme\\u{E0041}\\u{E0042}.md", Presentation.visible("readme\uDB40\uDC41\uDB40\uDC42.md"))
+        assertEquals("\\u{E0001}\\u{E0020}\\u{E007F}", Presentation.visible("\uDB40\uDC01\uDB40\uDC20\uDB40\uDC7F"))
+        // And one that shows is left as it is, with both of its places.
+        assertEquals("😀𝒳𠀀", Presentation.visible("😀𝒳𠀀"))
+        assertEquals("&lt;\\u{E0041}&gt;", Presentation.html("<\uDB40\uDC41>"))
+    }
+
+    fun `test the fillers, which show as nothing, are written out`() {
+        assertEquals("a\\u3164\\u115F\\u1160\\u2800\\uFFA0b", Presentation.visible("a\u3164\u115F\u1160\u2800\uFFA0b"))
+        // A name that is nothing but one of them would be a row without a name.
+        assertEquals("\\u3164", Presentation.visible("\u3164"))
+    }
+
+    fun `test a joiner stays where it joins two characters that show, and is written out anywhere else`() {
+        // A family, a flag (with a variation selector before the joiner), Persian with a non-joiner, Hindi with a joiner.
+        listOf("👨\u200D👩\u200D👧", "🏳\uFE0F\u200D🌈", "می\u200Cخواهم", "क्\u200Dष", "family-👨\u200D👩\u200D👧.png").forEach { assertEquals(it, Presentation.visible(it)) }
+        // At the beginning, at the end, beside a blank, and one after another, a joiner joins nothing.
+        assertEquals("\\u200Dname", Presentation.visible("\u200Dname"))
+        assertEquals("name\\u200C", Presentation.visible("name\u200C"))
+        assertEquals("a \\u200Db", Presentation.visible("a \u200Db"))
+        assertEquals("a\\u200D\\u200D\\u200Cb", Presentation.visible("a\u200D\u200D\u200Cb"))
+        // Nor between a character that shows and one that does not.
+        assertEquals("a\\u200D\\u202Eb", Presentation.visible("a\u200D\u202Eb"))
+        // The other characters of no width are no joiners, wherever they stand.
+        assertEquals("a\\u200Bb\\u2060c", Presentation.visible("a\u200Bb\u2060c"))
+        // Made visible twice, a text is as visible as once.
+        listOf("\u200Dname", "a\u200D\u200Db", "👨\u200D👩").forEach { assertEquals(Presentation.visible(it), Presentation.visible(Presentation.visible(it))) }
+    }
+
+    fun `test the name of a project is a part of the name of a file, with every character in view and none that makes it a path`() {
+        assertEquals("my-project", Presentation.inFileName("my-project"))
+        assertEquals(".._.._etc_passwd", Presentation.inFileName("../../etc/passwd"))
+        assertEquals("a_b_u202Ec", Presentation.inFileName("a\\b\u202Ec"))
+    }
 }

@@ -263,8 +263,10 @@ where the `cfc` in use has them, and say so where it has not.
   `cfc` (or a program that was taken for it) said, are chosen by whoever made the repository, and
   shown to a person who is to believe what they read. Three rules, each kept in one place:
   - *Every character is in view.* `Presentation.visible` writes what does not show, or makes a
-    text show as another one, as its escape (`\n`, `\u202E`); which characters those are is one
-    rule, `ForeignText.isUnseen`, which `BaseBranch` goes by as well when it decides what to
+    text show as another one, as its escape (`\n`, `\u202E`, `\u{E0041}`), character by character
+    and not place by place of the `String` (a tag character lies beyond U+FFFF); a joiner stays
+    between two characters that show, where a script or an emoji needs it. Which characters those
+    are is one rule, `ForeignText.isUnseen`, which `BaseBranch` goes by as well when it decides what to
     suggest. Every function of `Presentation` that hands out such a text applies it, and `brief`
     applies it before it cuts (and cuts no surrogate pair in two).
   - *No component takes it for HTML.* Swing renders a text that begins with `<html>`, and loads

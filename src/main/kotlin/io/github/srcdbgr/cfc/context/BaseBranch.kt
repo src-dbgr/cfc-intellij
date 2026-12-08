@@ -148,7 +148,9 @@ class BaseBranch(private val repositories: RepositoryLocator = RepositoryLocator
         fun isBranchName(name: String): Boolean =
             name.isNotEmpty() && name.length <= MAX_NAME_LENGTH && name != "@" &&
                 !name.startsWith("-") && !name.endsWith(".") && ".." !in name && "@{" !in name &&
-                name.none { it in FORBIDDEN || ForeignText.isUnseen(it) || it == REPLACEMENT } &&
+                name.none { it in FORBIDDEN || it == REPLACEMENT } &&
+                // Character by character: one beyond U+FFFF is two places, and half of one comes as it is.
+                name.codePoints().noneMatch { ForeignText.isUnseen(it) || it in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code } &&
                 name.split('/').none { it.isEmpty() || it.startsWith(".") || it.endsWith(".lock") }
     }
 }

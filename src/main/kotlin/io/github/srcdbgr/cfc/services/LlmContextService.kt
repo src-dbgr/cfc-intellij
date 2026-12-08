@@ -16,6 +16,7 @@ import io.github.srcdbgr.cfc.context.NothingToEmbedException
 import io.github.srcdbgr.cfc.context.ProgressListener
 import io.github.srcdbgr.cfc.notification.CfcNotifier
 import io.github.srcdbgr.cfc.notification.UserPrompts
+import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,7 @@ class LlmContextService(private val project: Project, private val coroutineScope
 
     /** Generates the document into [file]. A file has no size limit. */
     fun saveToFile(spec: ContextSpec, file: Path): Job = launchExclusively {
-        val result = run(CfcBundle.message("progress.save", file.fileName), spec) { request, listener ->
+        val result = run(CfcBundle.message("progress.save", Presentation.fileName(file.toString())), spec) { request, listener ->
             CfcService.getInstance().generator.save(request, file, listener)
         } ?: return@launchExclusively
         // The IDE learns of the new file now, not at its next scan.
