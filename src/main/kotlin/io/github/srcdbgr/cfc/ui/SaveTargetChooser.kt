@@ -5,6 +5,7 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.project.Project
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.presentation.Presentation
 import java.nio.file.Path
 
 /** The "Save As" dialog for a document. To be called on the UI thread. */
@@ -23,7 +24,7 @@ object SaveTargetChooser {
             format.fileExtension,
         )
         val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
-        val wrapper = dialog.save(Path.of(System.getProperty("user.home")), "${project.name}-context.${format.fileExtension}") ?: return null
+        val wrapper = dialog.save(Path.of(System.getProperty("user.home")), "${Presentation.inFileName(project.name)}-context.${format.fileExtension}") ?: return null
         return wrapper.file.toPath()
     }
 }

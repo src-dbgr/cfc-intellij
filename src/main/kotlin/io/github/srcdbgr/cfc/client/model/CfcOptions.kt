@@ -82,6 +82,11 @@ data class CfcOptions(
      * a cfc that has [CfcCapabilities.tokenBudget].
      */
     val tokenBudget: Long? = null,
+    /**
+     * Read nothing outside of [root]: a symbolic link that leads out of it is reported and not
+     * followed. Only for a cfc that has [CfcCapabilities.keepToProject].
+     */
+    val keepToProject: Boolean = false,
 )
 
 /** Where the document of a `concat` goes. */

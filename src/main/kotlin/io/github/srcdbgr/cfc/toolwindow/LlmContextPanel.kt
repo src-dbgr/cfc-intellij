@@ -33,6 +33,7 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.ui.ProjectViewSelection
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
+import io.github.srcdbgr.cfc.ui.plainText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.Nls
@@ -58,7 +59,11 @@ import javax.swing.JPanel
 class LlmContextPanel(private val project: Project, parentDisposable: Disposable) {
     private val service = LlmContextService.getInstance(project)
     private val coroutineScope = ToolWindowScope.getInstance(project).forPanel(parentDisposable)
-    private val summary = JBLabel(CfcBundle.message("toolwindow.summary.none")).apply { border = JBUI.Borders.empty(6, 8) }
+    private val summary = JBLabel(CfcBundle.message("toolwindow.summary.none")).apply {
+        border = JBUI.Borders.empty(6, 8)
+        // It may end with what cfc warned of, in cfc's words: text, never markup.
+        plainText()
+    }
     private val table = FileTable()
 
     /** Whether an operation of this tool window is under way: its actions are disabled meanwhile. */
@@ -100,7 +105,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             ToolWindowFilesListener.TOPIC,
             ToolWindowFilesListener { files ->
                 givenFiles = files
-                form.useGivenFiles(CfcBundle.message("toolwindow.source.given", files.size - 1, files.firstOrNull()?.name.orEmpty()))
+                form.useGivenFiles(CfcBundle.message("toolwindow.source.given", files.size - 1, Presentation.brief(files.firstOrNull()?.name.orEmpty(), MAX_GIVEN_NAME)))
             },
         )
     }
@@ -220,7 +225,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             Presentation.size(plan.totalBytes),
             plan.leftOutCount,
             Presentation.size(plan.estimatedBytes),
-        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), it.encoding) }.orEmpty()
+        ) + plan.tokens?.let { SEPARATOR + CfcBundle.message("notification.summary.tokens", Presentation.count(it.count), Presentation.visible(it.encoding)) }.orEmpty()
         summarize(
             budget(counted = false, plan.tokenBudget, plan.overBudgetCount) + counts +
                 listed(plan.files.size, plan.selectedCount + plan.leftOutCount) + said(plan.warnings),
@@ -235,7 +240,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
             CfcBundle.message(
                 "toolwindow.summary.tokens",
                 Presentation.count(tokens.count),
-                tokens.encoding,
+                Presentation.visible(tokens.encoding),
                 Presentation.size(result.bytes),
                 result.embeddedCount,
                 result.skippedCount,
@@ -257,7 +262,7 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
      */
     private fun summarize(@Nls text: String) {
         summary.text = text
-        summary.toolTipText = text
+        summary.toolTipText = Presentation.tooltip(text)
     }
 
     /**
@@ -286,6 +291,9 @@ class LlmContextPanel(private val project: Project, parentDisposable: Disposable
     private companion object {
         const val TOOLBAR_PLACE = "CfcLlmContextToolbar"
         const val SEPARATOR = " · "
+
+        /** As long as the name of a file gets in the source "handed over". */
+        const val MAX_GIVEN_NAME = 40
 
         /** The most of the height of the window the form takes before it scrolls. */
         const val MAX_FORM_SHARE = 0.6

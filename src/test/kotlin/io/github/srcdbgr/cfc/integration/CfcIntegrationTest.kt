@@ -55,6 +55,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.ClassRule
@@ -570,7 +571,7 @@ class CfcIntegrationTest {
         // A cfc that announces an ability the plugin has a use for runs through the other branch of the
         // tests above; this only keeps the names in view when the bundled version is raised.
         val known = CfcCapabilities.REQUIRED + CfcCapabilities.DIRECTORIES_IN_FILES + CfcCapabilities.TREE_SELECTION + CfcCapabilities.IGNORE_FILES_ABOVE +
-            CfcCapabilities.CHANGED + CfcCapabilities.TOKEN_BUDGET
+            CfcCapabilities.CHANGED + CfcCapabilities.TOKEN_BUDGET + CfcCapabilities.KEEP_TO_PROJECT
         println("cfc ${binary.version.version} features: ${binary.version.features}; unknown to the plugin: ${binary.version.features - known}")
     }
 
@@ -697,6 +698,48 @@ class CfcIntegrationTest {
         assertEquals(CfcErrorKind.GIT, failure.error.kind)
         assertEquals(1, failure.exitCode)
         assertEquals(project.root.toString(), failure.error.path)
+    }
+
+    // --- a run that keeps to its project (a cfc that can: 0.9.0 or newer) --------------------------
+
+    @Test
+    fun `a run that keeps to its project has the folder that was chosen for its root, and the ignore files of the repository above it still apply`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot be told to keep to its project", binary.capabilities.keepToProject)
+        // repo/.gitignore names .env; the project that is not trusted is repo/sub.
+        val repository = Files.createDirectory(outside.resolve("repo"))
+        Files.createDirectory(repository.resolve(".git"))
+        Files.writeString(repository.resolve(".gitignore"), ".env\n")
+        val sub = Files.createDirectory(repository.resolve("sub"))
+        Files.writeString(sub.resolve(".env"), "SECRET=1\n")
+        Files.writeString(sub.resolve("app.txt"), "the application\n")
+        val scope = ContextScopes(home = outside.resolve("no-home")).ofDirectory(sub, ignoreFilesAbove = binary.capabilities.ignoreFilesAbove)
+        val request = request(scope).copy(keepToProject = true)
+        invocations.clear()
+
+        val plan = ContextGenerator(client).preview(request)
+        val document = ContextGenerator(client).render(request, maxOutputBytes = null).document!!
+
+        assertEquals("the root is the folder, not its repository", sub, scope.root)
+        assertTrue(invocations.toString(), invocations.all { "--keep-to-project" in it && it.last() == sub.toString() })
+        assertEquals(listOf("app.txt"), plan.files.filter { it.inDocument }.map { it.relativePath })
+        assertTrue(document, document.contains("the application"))
+        assertFalse("what the repository ignores was embedded", document.contains("SECRET"))
+    }
+
+    @Test
+    fun `a run that keeps to its project does not read a link that leads out of it, and says so`() = runBlocking<Unit> {
+        assumeTrue("the cfc under test cannot be told to keep to its project", binary.capabilities.keepToProject)
+        assumeFalse("links are made as on Unix", WINDOWS)
+        val secret = Files.writeString(outside.resolve("secret.txt"), "not of the project\n")
+        Files.createSymbolicLink(project.root.resolve("notes.txt"), secret)
+
+        val kept = concat(options.copy(keepToProject = true), ConcatDestination.InResult)
+        val followed = concat(options, ConcatDestination.InResult)
+
+        assertFalse(kept.document, kept.document!!.contains("not of the project"))
+        assertEquals(SkipReason.LINK_OUT_OF_PROJECT, kept.files.single { it.relativePath == "notes.txt" }.skipped?.reason)
+        // Without the option cfc reads the link, which is why the option is asked for.
+        assertTrue(followed.document, followed.document!!.contains("not of the project"))
     }
 
     // --- a budget of tokens (a cfc that keeps one) -------------------------------------------------

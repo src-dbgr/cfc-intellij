@@ -3,23 +3,27 @@ package io.github.srcdbgr.cfc.platform
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
+import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.TokenCount
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
+import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
+import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.testing.shown
@@ -31,8 +35,10 @@ import io.github.srcdbgr.cfc.ui.RevisionValidator
 import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JCheckBox
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JTable
+import javax.swing.plaf.basic.BasicHTML
 
 /** The form of the tool window and the settings page are built, and what they show is what they hold. */
 class UserInterfaceTest : BasePlatformTestCase() {
@@ -187,9 +193,9 @@ class UserInterfaceTest : BasePlatformTestCase() {
         // The path from the root of the run, without the name of the root that every row would repeat; sorted by it.
         assertEquals(listOf("big.bin", "skipped: too large", "3 MiB"), (0..2).map { cell(0, it).text })
         assertEquals(listOf(shown("src/main.rs"), "embedded", "2 KiB"), (0..2).map { cell(1, it).text })
-        assertEquals("/work/project/src/main.rs", cell(1, 0).toolTipText)
-        assertEquals("Skipped: too large, 3 MiB", cell(0, 1).toolTipText)
-        assertEquals("In document", cell(1, 1).toolTipText)
+        assertEquals("<html>/work/project/src/main.rs</html>", cell(1, 0).toolTipText)
+        assertEquals("<html>Skipped: too large, 3 MiB</html>", cell(0, 1).toolTipText)
+        assertEquals("<html>In document</html>", cell(1, 1).toolTipText)
     }
 
     fun `test the settings page shows the settings and writes back what it shows`() {
@@ -307,7 +313,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
         fun cell(row: Int, column: Int) = view.prepareRenderer(view.getCellRenderer(row, column), row, column) as JLabel
 
         assertEquals(listOf("skipped: over budget", "skipped: deleted"), (0..1).map { cell(it, 1).text })
-        assertEquals("Skipped: over the token budget", cell(0, 1).toolTipText)
+        assertEquals("<html>Skipped: over the token budget</html>", cell(0, 1).toolTipText)
     }
 
     fun `test a revision is some text that cannot be read as an option`() {
@@ -337,7 +343,7 @@ class UserInterfaceTest : BasePlatformTestCase() {
         window.show(counted)
         // A narrow tool window cuts the line off at its end: what must not be missed is at its beginning.
         assertEquals("Counted within the budget of 5k; 1 file left out · 512 tokens (cl100k_base) · 2 KiB · 2 embedded, 1 skipped (first 0 listed)", summary().text)
-        assertEquals(summary().text, summary().toolTipText)
+        assertEquals("<html>${summary().text}</html>", summary().toolTipText)
 
         window.show(PlanResult("/p", "plain", estimatedBytes = 2048, totalBytes = 1024, selectedCount = 2, leftOutCount = 0, files = emptyList(), tokenBudget = 5000))
         assertTrue(summary().text, summary().text.startsWith("Within the budget of 5k; all files fit · 2 files (1 KiB), 0 left out"))
@@ -346,5 +352,164 @@ class UserInterfaceTest : BasePlatformTestCase() {
         window.show(counted.copy(tokenBudget = null, overBudgetCount = 0))
         assertTrue(summary().text, summary().text.startsWith("512 tokens (cl100k_base) · "))
         Disposer.dispose(disposable)
+    }
+    // --- text that somebody else wrote: the name of a file, what cfc said -------------------------
+
+    /** Names a repository may hold, made to be shown as something else than they are. */
+    private val hostile = listOf(
+        "<html><img src=x>",
+        "a</b><a href=\"#x\">.md",
+        "invoice\u202Efdp.exe",
+        "first line\nsecond line",
+    )
+
+    /** Whether a component renders its text as HTML: Swing then keeps a view of it in this property. */
+    private fun rendersHtml(component: JComponent): Boolean = component.getClientProperty(BasicHTML.propertyKey) != null
+
+    /** A tooltip is HTML for the IDE: what is inside of it has to be text. */
+    private fun assertEscaped(tooltip: String) {
+        assertTrue(tooltip, tooltip.startsWith("<html>") && tooltip.endsWith("</html>"))
+        val inside = tooltip.removePrefix("<html>").removeSuffix("</html>")
+        assertFalse(tooltip, '<' in inside || '>' in inside || '"' in inside)
+        assertFalse(tooltip, inside.any { it == '\n' || it == '\u202E' })
+    }
+
+    fun `test a cell shows the name of a file as text, whatever the name is, and its tooltip holds no markup`() {
+        val table = FileTable()
+        table.show(hostile.map { FileEntry("/p/$it", it, shown("p/$it"), 1, inDocument = false, Skipped(SkipReason.UNREADABLE, "unreadable", message = it)) })
+        val view = table.component
+        fun cell(row: Int, column: Int) = view.prepareRenderer(view.getCellRenderer(row, column), row, column) as JLabel
+        val rows = (0 until view.rowCount).associateBy { cell(it, 0).text }
+
+        assertEquals(setOf("<html><img src=x>", shown("a</b><a href=\"#x\">.md"), "invoice\\u202Efdp.exe", "first line\\nsecond line"), rows.keys)
+        rows.values.forEach { row ->
+            (0..2).forEach { column -> assertFalse("row $row, column $column", rendersHtml(cell(row, column))) }
+            assertEscaped(cell(row, 0).toolTipText)
+            // The status says in its tooltip what the system said of the file: also somebody else's text.
+            assertEscaped(cell(row, 1).toolTipText)
+        }
+        assertEquals("<html>/p/&lt;html&gt;&lt;img src=x&gt;</html>", cell(rows.getValue("<html><img src=x>"), 0).toolTipText)
+    }
+
+    fun `test a reason cfc gives in words of its own is shown as text`() {
+        val table = FileTable()
+        table.show(listOf(FileEntry("/p/a", "a", shown("p/a"), 1, inDocument = false, Skipped(SkipReason.OTHER, "<html><img src=x>"))))
+        val view = table.component
+        val status = view.prepareRenderer(view.getCellRenderer(0, 1), 0, 1) as JLabel
+
+        assertEquals("skipped: <html><img src=x>", status.text)
+        assertFalse(rendersHtml(status))
+        assertEscaped(status.toolTipText)
+    }
+
+    fun `test the summary shows what cfc warned of as text, and its tooltip holds no markup`() {
+        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
+        val window = LlmContextPanel(project, disposable)
+        fun summary() = UIUtil.findComponentsOfType(window.component, JLabel::class.java).single { it.toolTipText != null && it !is javax.swing.table.TableCellRenderer }
+
+        hostile.forEach { text ->
+            val warnings = listOf(
+                CfcWarning(WarningKind.OTHER, "something_new", message = text, path = null),
+                CfcWarning(WarningKind.OUTPUT_IN_PROJECT, "output_in_project", message = "as cfc said it", path = "/p/$text"),
+            )
+            window.show(PlanResult("/p", "plain", estimatedBytes = 1, totalBytes = 1, selectedCount = 1, leftOutCount = 0, files = emptyList(), warnings = warnings))
+
+            assertFalse(text, rendersHtml(summary()))
+            assertFalse(text, summary().text.any { it == '\n' || it == '\u202E' })
+            assertEscaped(summary().toolTipText)
+        }
+        // A summary that is nothing but somebody else's text from its first character on would be the one a label takes for HTML.
+        assertEquals(true, summary().getClientProperty("html.disable"))
+        Disposer.dispose(disposable)
+    }
+
+    fun `test the source of files that were handed over is named by a file, as text`() {
+        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
+        val window = LlmContextPanel(project, disposable)
+        fun source() = UIUtil.findComponentsOfType(window.component, JBRadioButton::class.java).single { it.text.contains("handed over") }
+
+        listOf("<html><img src=x>", "invoice\u202Efdp.exe", "<html>" + "x".repeat(200)).forEach { name ->
+            project.messageBus.syncPublisher(ToolWindowFilesListener.TOPIC).filesGiven(listOf(LightVirtualFile(name), LightVirtualFile("other.txt")))
+
+            assertTrue(name, source().text.startsWith("<html>") || source().text.startsWith("invoice\\u202Efdp.exe"))
+            assertFalse(name, rendersHtml(source()))
+            assertFalse(name, source().text.contains('\u202E'))
+            assertTrue("a long name is cut short", source().text.length < 100)
+        }
+        Disposer.dispose(disposable)
+    }
+
+    fun `test a text of somebody else has every character in view`() {
+        assertEquals("plain.txt", Presentation.visible("plain.txt"))
+        assertEquals("a\\nb\\rc\\td", Presentation.visible("a\nb\rc\td"))
+        // What turns the direction of writing, what has no width, a byte order mark, a soft hyphen, a control character, a line separator.
+        assertEquals("\\u202E\\u2066\\u200B\\uFEFF\\u00AD\\u001B\\u0085\\u2028", Presentation.visible("\u202E\u2066\u200B\uFEFF\u00AD\u001B\u0085\u2028"))
+        // What shows as it is stays: other scripts, a character of two places, a backslash, the mark of what was no text.
+        listOf("grüße/日本語.md", "😀.txt", "C:\\Users\\me", "p/\uFFFD").forEach { assertEquals(it, Presentation.visible(it)) }
+        // Half of a character is no character.
+        assertEquals("a\\uD83Db", Presentation.visible("a\uD83Db"))
+        assertEquals("\\uDE00a", Presentation.visible("\uDE00a"))
+        // Made visible twice, a text is as visible as once.
+        hostile.forEach { assertEquals(Presentation.visible(it), Presentation.visible(Presentation.visible(it))) }
+    }
+
+    fun `test every path and name that is shown is shown with every character in view`() {
+        val name = "invoice\u202Efdp.exe"
+        val file = FileEntry("/p/$name", name, "p/$name", 1, inDocument = true, skipped = null)
+
+        listOf(Presentation.pathFromRoot(file), Presentation.fileName("p/$name"), Presentation.path("/p/$name"), Presentation.brief(name, 100)).forEach { shown ->
+            assertTrue(shown, shown.endsWith("invoice\\u202Efdp.exe"))
+        }
+        assertEquals("&lt;b&gt;\\u202E&amp;", Presentation.html("<b>\u202E&"))
+    }
+
+    fun `test a text that is cut short is made visible first, and no character of two places is cut in two`() {
+        // 20 characters of two places each: wherever the cut falls, it falls between two of them.
+        val faces = "😀".repeat(20)
+        (3..39).forEach { length ->
+            val brief = Presentation.brief(faces, length)
+
+            assertTrue("$length: $brief", brief.length <= length)
+            assertEquals("$length: $brief", brief, Presentation.visible(brief))
+            assertTrue(brief.contains("…"))
+        }
+        // A hidden character counts by what is shown of it.
+        assertEquals(Presentation.brief("a\\u202E" + "b".repeat(40), 20), Presentation.brief("a\u202E" + "b".repeat(40), 20))
+    }
+    fun `test a character beyond the first 65,536 is judged as the character it is, not by its two places`() {
+        // The tag characters spell a text nobody sees ("ASCII smuggling"): here "AB", after a visible name.
+        assertEquals("readme\\u{E0041}\\u{E0042}.md", Presentation.visible("readme\uDB40\uDC41\uDB40\uDC42.md"))
+        assertEquals("\\u{E0001}\\u{E0020}\\u{E007F}", Presentation.visible("\uDB40\uDC01\uDB40\uDC20\uDB40\uDC7F"))
+        // And one that shows is left as it is, with both of its places.
+        assertEquals("😀𝒳𠀀", Presentation.visible("😀𝒳𠀀"))
+        assertEquals("&lt;\\u{E0041}&gt;", Presentation.html("<\uDB40\uDC41>"))
+    }
+
+    fun `test the fillers, which show as nothing, are written out`() {
+        assertEquals("a\\u3164\\u115F\\u1160\\u2800\\uFFA0b", Presentation.visible("a\u3164\u115F\u1160\u2800\uFFA0b"))
+        // A name that is nothing but one of them would be a row without a name.
+        assertEquals("\\u3164", Presentation.visible("\u3164"))
+    }
+
+    fun `test a joiner stays where it joins two characters that show, and is written out anywhere else`() {
+        // A family, a flag (with a variation selector before the joiner), Persian with a non-joiner, Hindi with a joiner.
+        listOf("👨\u200D👩\u200D👧", "🏳\uFE0F\u200D🌈", "می\u200Cخواهم", "क्\u200Dष", "family-👨\u200D👩\u200D👧.png").forEach { assertEquals(it, Presentation.visible(it)) }
+        // At the beginning, at the end, beside a blank, and one after another, a joiner joins nothing.
+        assertEquals("\\u200Dname", Presentation.visible("\u200Dname"))
+        assertEquals("name\\u200C", Presentation.visible("name\u200C"))
+        assertEquals("a \\u200Db", Presentation.visible("a \u200Db"))
+        assertEquals("a\\u200D\\u200D\\u200Cb", Presentation.visible("a\u200D\u200D\u200Cb"))
+        // Nor between a character that shows and one that does not.
+        assertEquals("a\\u200D\\u202Eb", Presentation.visible("a\u200D\u202Eb"))
+        // The other characters of no width are no joiners, wherever they stand.
+        assertEquals("a\\u200Bb\\u2060c", Presentation.visible("a\u200Bb\u2060c"))
+        // Made visible twice, a text is as visible as once.
+        listOf("\u200Dname", "a\u200D\u200Db", "👨\u200D👩").forEach { assertEquals(Presentation.visible(it), Presentation.visible(Presentation.visible(it))) }
+    }
+
+    fun `test the name of a project is a part of the name of a file, with every character in view and none that makes it a path`() {
+        assertEquals("my-project", Presentation.inFileName("my-project"))
+        assertEquals(".._.._etc_passwd", Presentation.inFileName("../../etc/passwd"))
+        assertEquals("a_b_u202Ec", Presentation.inFileName("a\\b\u202Ec"))
     }
 }
