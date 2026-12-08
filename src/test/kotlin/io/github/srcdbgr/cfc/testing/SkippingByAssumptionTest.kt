@@ -3,12 +3,17 @@ package io.github.srcdbgr.cfc.testing
 import junit.framework.TestCase
 import junit.framework.TestResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.AssumptionViolatedException
 import org.junit.Test
 import org.junit.runner.Description
 import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
 import org.junit.runner.notification.RunNotifier
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.extension
 
 /** What the runner of the tests inside the IDE makes of a test: one that assumes too much is skipped, and no other is. */
 class SkippingByAssumptionTest {
@@ -75,6 +80,41 @@ class SkippingByAssumptionTest {
             listOf("started assumes too much in setUp", "skipped assumes too much in setUp: not on this machine", "finished assumes too much in setUp"),
             events,
         )
+    }
+
+    @Test
+    fun `an assumption that does not hold and suppresses what failed while tidying up is a failure`() {
+        // As the platform hands it on: what tearDown threw, attached to what the test threw.
+        run(test("assumes too much and leaves something behind") {
+            throw AssumptionViolatedException("not on this machine").apply { addSuppressed(IllegalStateException("a project was not closed")) }
+        })
+
+        assertEquals(
+            listOf(
+                "started assumes too much and leaves something behind",
+                "failed assumes too much and leaves something behind",
+                "finished assumes too much and leaves something behind",
+            ),
+            events,
+        )
+    }
+
+    /** No test inside the IDE is run by the runner of JUnit, under which an assumption fails it: each is an [IdeTestCase]. */
+    @Test
+    fun `every test of JUnit 3 among the tests is an IdeTestCase`() {
+        // Where the build put the classes of the tests: above this one, by as many directories as its package has names.
+        val here = Path.of(checkNotNull(javaClass.getResource("${javaClass.simpleName}.class")).toURI())
+        val classes = generateSequence(here) { it.parent }.elementAt(javaClass.packageName.split('.').size + 1)
+        val names = Files.walk(classes).use { files ->
+            files.filter { it.extension == "class" }.map { classes.relativize(it).joinToString(".").removeSuffix(".class") }.toList()
+        }
+        assertTrue("the classes of the tests are not at $classes", IdeTestCase::class.java.name in names)
+
+        val others = names.map { Class.forName(it, false, javaClass.classLoader) }
+            // (The tests made in this class, for the runner to run, are of no name and are run by nobody else.)
+            .filter { TestCase::class.java.isAssignableFrom(it) && !IdeTestCase::class.java.isAssignableFrom(it) && !it.isAnonymousClass }
+
+        assertEquals("these would fail by an assumption instead of being skipped", emptyList<String>(), others.map { it.name })
     }
 
     @Test
