@@ -48,8 +48,8 @@ section "Tests" of [`docs/architecture.md`](docs/architecture.md).
   decisions behind them. Read it before a change that crosses a layer; a test holds the layering.
 - [`gradle/cfc-binaries.properties`](gradle/cfc-binaries.properties): the `cfc` release that is
   bundled. To bundle another one, change the version and the checksums there, and nothing else.
-- [`docs/publishing.md`](docs/publishing.md): signing, and how a release is made. A release is made
-  by the maintainer, by a tag; a pull request neither sets the version nor tags.
+- Releases are built and published by CI from a version tag; a pull request neither sets the
+  version nor tags.
 
 ## Commits
 

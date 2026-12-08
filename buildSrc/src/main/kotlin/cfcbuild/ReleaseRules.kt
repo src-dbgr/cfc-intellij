@@ -36,14 +36,13 @@ object ReleaseRules {
         STABLE.matches(version) -> STABLE_CHANNEL
         PRE_RELEASE.matches(version) -> PRE_RELEASE_CHANNEL
         else -> throw GradleException(
-            "\"$version\" is not a version that can be released: write 1.2.3, 1.2.3-beta.1 or 1.2.3-rc.1 (docs/publishing.md).",
+            "\"$version\" is not a version that can be released: write 1.2.3, 1.2.3-beta.1 or 1.2.3-rc.1.",
         )
     }
 
     /**
      * The versions that were released without a tag, and the commit each was released from. 0.1.0 was
-     * uploaded by hand, before the release workflow published anything; and it gets no tag afterwards
-     * either, as a tag `v*` starts that workflow, which would publish it a second time.
+     * released before the release workflow existed and has no tag; a tag `v*` would start that workflow.
      */
     val UNTAGGED_RELEASES: Map<String, String> = mapOf("0.1.0" to "ba248dc0ac19b1f5f342ff355c5f1a91bdf9e361")
 
@@ -86,7 +85,7 @@ object ReleaseRules {
         if (missing.isNotEmpty()) {
             throw GradleException(
                 "Not published: ${missing.joinToString(", ")} ${if (missing.size == 1) "is" else "are"} not set. " +
-                    "A plugin is published only signed, and with a token (docs/publishing.md).",
+                    "A plugin is published only signed, and with a token.",
             )
         }
     }
@@ -99,7 +98,7 @@ object ReleaseRules {
      */
     fun requireSignedFrom(archive: File, signed: File) {
         if (!signed.isFile) {
-            throw GradleException("Not published: there is no signed plugin at $signed. signPlugin has to run first (docs/publishing.md).")
+            throw GradleException("Not published: there is no signed plugin at $signed. signPlugin has to run first.")
         }
         if (!archive.isFile) {
             throw GradleException("Not published: the plugin that $signed is said to be signed from is not at $archive.")
