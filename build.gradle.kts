@@ -4,6 +4,7 @@ import cfcbuild.ExtractCfcBinaries
 import cfcbuild.GenerateCfcBundleManifest
 import cfcbuild.ReleaseRules
 import cfcbuild.VerifyCfcLicenses
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.changelog.ChangelogSectionUrlBuilder
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
@@ -278,5 +279,8 @@ tasks {
         inputs.property("cfcTestBinary", providers.environmentVariable("CFC_TEST_BINARY").orElse(""))
         providers.environmentVariable("CFC_TEST_BINARY").orNull?.let { inputs.file(it).withPropertyName("cfcTestBinaryFile") }
         jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dcfc.test.bundle=${bundle.get().asFile.absolutePath}") }
+        // A test that was skipped (what it assumes does not hold on this machine) is named in the log of the
+        // build, as one that failed is: what a machine did not test is to be seen where it is looked for.
+        testLogging { events(TestLogEvent.SKIPPED, TestLogEvent.FAILED) }
     }
 }
