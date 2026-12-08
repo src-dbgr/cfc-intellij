@@ -21,7 +21,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.TestActionEvent
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcPlugin
@@ -57,6 +56,7 @@ import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.testing.Fixtures
 import io.github.srcdbgr.cfc.testing.Git
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 import io.github.srcdbgr.cfc.testing.SampleProject
 import io.github.srcdbgr.cfc.testing.TestCfc
 import io.github.srcdbgr.cfc.testing.shown
@@ -80,7 +80,7 @@ import org.junit.Assume.assumeTrue
  * The sample project is a repository of its own (it has a `.git`), so that what lies above the
  * temporary directory of the machine has no say in which root a selection gets.
  */
-class LlmContextServiceTest : BasePlatformTestCase() {
+class LlmContextServiceTest : IdeTestCase() {
     private lateinit var sample: SampleProject
     private val notifications = CopyOnWriteArrayList<Notification>()
     private val service get() = LlmContextService.getInstance(project)

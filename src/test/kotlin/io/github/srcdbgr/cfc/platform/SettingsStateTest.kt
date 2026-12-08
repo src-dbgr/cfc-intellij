@@ -2,16 +2,16 @@ package io.github.srcdbgr.cfc.platform
 
 import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.serialize
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 
 /** The settings of the application and what the tool window remembers per project: defaults and persistence. */
-class SettingsStateTest : BasePlatformTestCase() {
+class SettingsStateTest : IdeTestCase() {
     private val settings get() = CfcSettings.getInstance()
     private val projectSettings get() = CfcProjectSettings.getInstance(project)
 
