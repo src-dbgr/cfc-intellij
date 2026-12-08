@@ -12,11 +12,11 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.TestActionEvent
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 import java.nio.file.Files
 
 /** When the actions of the context menu are there: for a selection of local files and folders in a project. */
-class SelectionActionsTest : BasePlatformTestCase() {
+class SelectionActionsTest : IdeTestCase() {
     private val actions: List<AnAction>
         get() = listOf("io.github.srcdbgr.cfc.CopyAsLlmContext", "io.github.srcdbgr.cfc.SaveLlmContextAs")
             .map { ActionManager.getInstance().getAction(it) }

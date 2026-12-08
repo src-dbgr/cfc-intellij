@@ -4,7 +4,6 @@ import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.LightVirtualFile
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
@@ -26,6 +25,7 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
+import io.github.srcdbgr.cfc.testing.IdeTestCase
 import io.github.srcdbgr.cfc.testing.shown
 import io.github.srcdbgr.cfc.toolwindow.ContextForm
 import io.github.srcdbgr.cfc.toolwindow.FileTable
@@ -41,7 +41,7 @@ import javax.swing.JTable
 import javax.swing.plaf.basic.BasicHTML
 
 /** The form of the tool window and the settings page are built, and what they show is what they hold. */
-class UserInterfaceTest : BasePlatformTestCase() {
+class UserInterfaceTest : IdeTestCase() {
     /** The project of the test has no directory on disk, so a directory has to be named, and absolutely. */
     private val somewhere = Path.of("work").toAbsolutePath().toString()
 
