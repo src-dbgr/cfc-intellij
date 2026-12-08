@@ -6,6 +6,25 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+### Security
+
+- The name of a file is shown as text in the tool window. A name that begins with `<html>` was
+  rendered as HTML in the table of files, and in the tooltips of the table and of the summary,
+  so a repository could make a preview load a picture from the network or show something else
+  than its files. The same holds now for what `cfc` warns of, for the reason a file was skipped
+  for, and for the source "handed over" of the tool window.
+- Characters that do not show, or make a text read as another one (a line end, a change of the
+  writing direction, a character of no width), are written out wherever the plugin shows a name
+  or a message that is not its own: `invoice\u202Efdp.exe`.
+- In a project that is not trusted, every run is told to keep to the project, by a `cfc` that
+  can be (`keep_to_project`): a symbolic link that leads out of the project is then not read.
+  The bundled `cfc` cannot yet; the README says what that means.
+
+### Fixed
+
+- A long name that is shortened is no longer cut in the middle of a character that takes two
+  places (an emoji).
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

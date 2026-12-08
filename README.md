@@ -55,6 +55,20 @@ changed, `cfc` starts `git`, which runs the clean and process filters the reposi
 does. So the actions are disabled in a project you have not trusted (the IDE's safe mode), and
 say why. No other action of the plugin starts git.
 
+**In a project you have not trusted, the other actions still work, and they read what the
+project names.** Copy, Save, Preview and Count Tokens start nothing but `cfc`, so they are there
+in safe mode as well. But `cfc` reads a symbolic link to a file wherever it leads: a link in the
+project that points to a file of yours outside of it (`notes.txt -> ~/.ssh/config`) is embedded
+like any other file, and the document then holds that file. A `cfc` that can be told to keep to
+its project (it says so: `keep_to_project`) is told so for every run in a project that is not
+trusted: such a link is then reported as skipped and not read. The bundled `cfc` cannot yet, so
+with it, look at the list of files (Preview) before you paste a document of a project you do
+not trust.
+
+Names of files, and whatever else comes from a repository or from `cfc`, are shown as text
+everywhere: never as HTML, and with characters that do not show (a line end, a change of the
+writing direction, a character of no width) written out, as in `invoice\u202Efdp.exe`.
+
 Afterwards a notification tells how many files, bytes and tokens (`cl100k_base`) the document has
 and which files were skipped, and why (binary, too large, unreadable).
 
