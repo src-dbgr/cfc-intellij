@@ -25,6 +25,11 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.CfcPlugin
+import io.github.srcdbgr.cfc.client.model.BinaryProblem
+import io.github.srcdbgr.cfc.client.model.CfcBinaryException
+import io.github.srcdbgr.cfc.client.model.CfcError
+import io.github.srcdbgr.cfc.client.model.CfcErrorKind
+import io.github.srcdbgr.cfc.client.model.CfcFailedException
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.client.model.CfcFormat
 import io.github.srcdbgr.cfc.client.model.CfcWarning
@@ -376,6 +381,48 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         assertEquals("Skipped 3: logo.png (binary), +2 more", lines[4])
     }
 
+    // --- text that somebody else wrote, in a notification, which is HTML -------------------------
+
+    private val hostile = listOf("<html><img src=x>", "a</b><a href=\"#x\">.md", "invoice\u202Efdp.exe", "first line\nsecond line")
+
+    /** Nothing of a text that was filled in is markup or out of sight: the only tags are the line breaks of the notifier itself. */
+    private fun assertNoMarkupFrom(content: String) {
+        val without = content.replace("<br>", "")
+        assertFalse(content, '<' in without || '>' in without || '"' in without)
+        assertFalse(content, content.any { it == '\n' || it == '\u202E' })
+    }
+
+    fun `test the names and words of somebody else are text in every notification`() {
+        val notifier = CfcNotifier(project, project.getService(UserPrompts::class.java))
+        fun skipped(name: String) = FileEntry("/p/$name", name, shown("p/$name"), null, inDocument = false, Skipped(SkipReason.OTHER, name))
+
+        hostile.forEach { text ->
+            val result = ConcatResult(
+                root = "/work/$text", format = "plain", output = null, bytes = 10, tokens = null, embeddedCount = 1, skippedCount = 2,
+                files = listOf(skipped(text), FileEntry("/p/$text", text, text, null, inDocument = false, Skipped(SkipReason.DELETED, "deleted"))),
+                warnings = listOf(CfcWarning(WarningKind.OTHER, "new", message = text, path = null), CfcWarning(WarningKind.OUTPUT_IN_PROJECT, "output_in_project", "m", "/p/$text")),
+                document = null, deletedCount = 1,
+            )
+            notifier.copied(result)
+            notifier.copied(result, ChangedFiles(since = text))
+            notifier.saved(result, Path.of("/out").resolve(text.replace('/', '_').replace('\u0000', '_')))
+            notifier.nothingToEmbed(emptyDirectories = listOf("p/$text"), ignoreFilesAbove = emptyList())
+            notifier.nothingToEmbed(emptyDirectories = emptyList(), ignoreFilesAbove = listOf("/home/$text/.gitignore"))
+            notifier.nothingToEmbed(emptyList(), emptyList(), changed = ChangedFiles(since = text))
+            notifier.severalRoots(listOf(Path.of("/a").resolve(text.replace('/', '_')), Path.of("/b")))
+            notifier.failed(CfcFailedException(CfcError(CfcErrorKind.GIT, "git", message = text), exitCode = 1))
+            notifier.failed(CfcFailedException(CfcError(CfcErrorKind.USAGE, "usage", message = text), exitCode = 2))
+            notifier.failed(CfcBinaryException(BinaryProblem.NotRunnable("/opt/$text", detail = text)))
+        }
+
+        assertEquals(hostile.size * 10, notifications.size)
+        notifications.forEach { assertNoMarkupFrom(it.content) }
+        // And what was there is still said: escaped, and in view.
+        assertTrue(notifications.first().content, notifications.first().content.contains("&lt;html&gt;&lt;img src=x&gt;"))
+        assertTrue(notifications.any { it.content.contains("invoice\\u202Efdp.exe") })
+        assertTrue(notifications.any { it.content.contains("first line\\nsecond line") })
+    }
+
     // --- a budget of tokens ----------------------------------------------------------------------
 
     private fun withBudget(tokens: Long) {
@@ -466,6 +513,74 @@ class LlmContextServiceTest : BasePlatformTestCase() {
         check(script.toFile().setExecutable(true))
         CfcSettings.getInstance().customBinaryPath = script.toString()
         return script
+    }
+
+    /**
+     * A cfc that says of itself that it can keep a run to its project, writes down what it is asked
+     * for, and is the cfc under test for everything else (which is not told what it does not know).
+     *
+     * @return the file it writes the arguments of every run to, a line each
+     */
+    private fun cfcThatKeepsToProject(can: Boolean = true): Path {
+        assumeFalse("a script stands in for that cfc", SystemInfo.isWindows)
+        val directory = temporaryDirectory("cfc-keeps")
+        val log = directory.resolve("runs.log")
+        val version = Fixtures.text("changes-version.json").let { if (can) it.replace("\"token_budget\"", "\"token_budget\",\"keep_to_project\"") else it }
+        Files.writeString(
+            directory.resolve("cfc"),
+            "#!/bin/sh\nif [ \"$1\" = version ]; then cat <<'END'\n$version\nEND\nexit 0; fi\n" +
+                "printf '%s\\n' \"$*\" >> '$log'\n" +
+                "for a do shift; [ \"\$a\" = --keep-to-project ] || set -- \"$@\" \"\$a\"; done\n" +
+                "exec '${TestCfc.executable()}' \"$@\"\n",
+        )
+        check(directory.resolve("cfc").toFile().setExecutable(true))
+        CfcSettings.getInstance().customBinaryPath = directory.resolve("cfc").toString()
+        return log
+    }
+
+    /** A copy, a save, a preview and a count, of a selection and of a directory. */
+    private fun everyKindOfRun() {
+        val directory = ContextSpec(ContextSource.Directory(sample.root), CfcFilters(), fromToolWindow = true)
+        copy(selection("src", "README.md"))
+        await { service.saveToFile(selection("src"), temporaryDirectory("cfc-out").resolve("context.txt")).join() }
+        checkNotNull(await { service.preview(directory) })
+        checkNotNull(await { service.measure(directory) })
+    }
+
+    fun `test in a project that is not trusted every run keeps to the project, with a cfc that can be told so`() {
+        val log = cfcThatKeepsToProject()
+        untrusted()
+
+        everyKindOfRun()
+
+        val runs = Files.readAllLines(log)
+        assertTrue(runs.toString(), runs.size >= 4)
+        assertEquals(setOf("concat", "plan"), runs.map { it.substringBefore(' ') }.toSet())
+        runs.forEach { assertTrue(it, " --keep-to-project " in it) }
+        // The runs are made all the same: a project that is not trusted is still read.
+        assertTrue(clipboard().contains("fn main() {}"))
+    }
+
+    fun `test in a trusted project no run is told to keep to it`() {
+        val log = cfcThatKeepsToProject()
+
+        everyKindOfRun()
+
+        val runs = Files.readAllLines(log)
+        assertTrue(runs.toString(), runs.size >= 4)
+        assertFalse(runs.toString(), runs.any { "--keep-to-project" in it })
+    }
+
+    fun `test a cfc that cannot keep to its project is not told to, also where the project is not trusted`() {
+        val log = cfcThatKeepsToProject(can = false)
+        untrusted()
+
+        everyKindOfRun()
+
+        val runs = Files.readAllLines(log)
+        assertTrue(runs.toString(), runs.size >= 4)
+        assertFalse("it would refuse an option it does not know", runs.any { "--keep-to-project" in it })
+        assertTrue(clipboard().contains("fn main() {}"))
     }
 
     private fun changedActions() = listOf("io.github.srcdbgr.cfc.CopyChangedAsLlmContext", "io.github.srcdbgr.cfc.CopyChangedSinceAsLlmContext")

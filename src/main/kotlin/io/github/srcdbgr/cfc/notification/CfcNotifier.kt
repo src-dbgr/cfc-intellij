@@ -7,7 +7,6 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.srcdbgr.cfc.CfcBundle
@@ -31,6 +30,10 @@ import java.nio.file.Path
  * A notification is small: a title of some thirty characters, and a body of two lines before it
  * is cut off. So every text here says the essence first and names at most a few things ([listed]);
  * what needs more room is an action, or in the README.
+ *
+ * The content of a notification is HTML. Whatever of it is somebody else's text (the name of a
+ * file, a branch, what cfc said) goes in through `Presentation.html`: nothing of it is markup,
+ * and nothing in it is out of sight.
  */
 class CfcNotifier(private val project: Project, private val prompts: UserPrompts) {
 
@@ -45,7 +48,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
         val notification = if (changes == null) {
             create(CfcBundle.message("notification.copied.title"), summary(result), NotificationType.INFORMATION)
         } else {
-            val of = StringUtil.escapeXmlEntities(Presentation.changesOf(result.root, changes, MAX_NAME_LENGTH))
+            val of = Presentation.html(Presentation.changesOf(result.root, changes, MAX_NAME_LENGTH))
             create(CfcBundle.message("notification.copied.changes.title"), of + "<br>" + summary(result), NotificationType.INFORMATION)
         }
         if (narrow != null && result.overBudgetCount > 0) {
@@ -59,7 +62,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
 
     fun saved(result: ConcatResult, file: Path) {
         // The name of the file is in the body: a title is cut off after some thirty characters.
-        val text = CfcBundle.message("notification.saved.text", StringUtil.escapeXmlEntities(file.fileName.toString()), summary(result))
+        val text = CfcBundle.message("notification.saved.text", Presentation.html(file.fileName.toString()), summary(result))
         val notification = create(CfcBundle.message("notification.saved.title"), text, NotificationType.INFORMATION)
         notification.addAction(
             NotificationAction.createSimple(CfcBundle.message("notification.action.open")) {
@@ -101,7 +104,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
             return
         }
         if (changed != null) {
-            val text = changed.since?.let { CfcBundle.message("notification.nothing.changed.since", StringUtil.escapeXmlEntities(Presentation.brief(it, MAX_NAME_LENGTH))) }
+            val text = changed.since?.let { CfcBundle.message("notification.nothing.changed.since", Presentation.html(Presentation.brief(it, MAX_NAME_LENGTH))) }
                 ?: CfcBundle.message("notification.nothing.changed.text")
             warn(CfcBundle.message("notification.nothing.changed.title"), text)
             return
@@ -170,7 +173,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
     }
 
     fun failed(failure: CfcException) {
-        val text = StringUtil.escapeXmlEntities(Presentation.failureText(failure))
+        val text = Presentation.html(Presentation.failureText(failure))
         val notification = create(Presentation.failureTitle(failure), text, NotificationType.ERROR)
         // What the settings can mend: the executable, and a budget of tokens that is too small.
         val budgetTooSmall = (failure as? CfcFailedException)?.error?.kind == CfcErrorKind.TOKEN_BUDGET_TOO_SMALL
@@ -205,7 +208,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
                 .map { file -> Presentation.fileName(file.displayPath) + file.skipped?.let { " (${Presentation.skipReasonShort(it)})" }.orEmpty() }
             append("<br>").append(CfcBundle.message("notification.summary.skipped", skippedCount, listed(named, skippedCount)))
         }
-        result.warnings.forEach { append("<br>").append(StringUtil.escapeXmlEntities(Presentation.warning(it))) }
+        result.warnings.forEach { append("<br>").append(Presentation.html(Presentation.warning(it))) }
     }
 
     /**
@@ -216,7 +219,7 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
      */
     @Nls
     private fun listed(names: List<String>, total: Int = names.size): String {
-        val shown = names.take(MAX_LISTED).map { StringUtil.escapeXmlEntities(Presentation.brief(it, MAX_NAME_LENGTH)) }
+        val shown = names.take(MAX_LISTED).map { Presentation.html(Presentation.brief(it, MAX_NAME_LENGTH)) }
         val more = total - shown.size
         return (shown + listOfNotNull(CfcBundle.message("notification.summary.more", more).takeIf { more > 0 })).joinToString(", ")
     }

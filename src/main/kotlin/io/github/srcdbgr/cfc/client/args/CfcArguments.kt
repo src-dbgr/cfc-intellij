@@ -62,6 +62,7 @@ object CfcArguments {
             if (changed.diff) arguments += "--diff"
         }
         options.tokenBudget?.let { arguments += "--token-budget=$it" }
+        if (options.keepToProject) arguments += KEEP_TO_PROJECT
         if (options.files != null) {
             arguments += "--files-from=-"
             arguments += "--null"
@@ -70,6 +71,9 @@ object CfcArguments {
         arguments += options.root.toString()
         return CfcInvocation(arguments, options.files?.let(::nulTerminated))
     }
+
+    /** The option of a cfc that has the ability `keep_to_project`. The one place that names it, should it get another name. */
+    private const val KEEP_TO_PROJECT = "--keep-to-project"
 
     /** The list `--files-from - --null` reads: every path ends with a NUL byte. */
     private fun nulTerminated(files: List<String>): ByteArray =

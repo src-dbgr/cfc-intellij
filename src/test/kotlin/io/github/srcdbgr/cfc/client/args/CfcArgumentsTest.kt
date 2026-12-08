@@ -211,4 +211,12 @@ class CfcArgumentsTest {
         assertEquals(listOf("--changed", "--token-budget=2000", "--files-from=-", "--null", "--", rootArgument), invocation.arguments.drop(3))
         assertArrayEquals("src\u0000".toByteArray(), invocation.stdin)
     }
+    @Test
+    fun `a run that keeps to its project is told so with one option, and no other run says anything of it`() {
+        val kept = defaults.copy(keepToProject = true)
+
+        assertEquals(listOf("plan", "--json", "--format=plain", "--keep-to-project", "--", rootArgument), CfcArguments.of(CfcCommand.Plan(kept)).arguments)
+        assertTrue("--keep-to-project" in CfcArguments.of(CfcCommand.Concat(kept, ConcatDestination.InResult)).arguments)
+        assertFalse(CfcArguments.of(CfcCommand.Plan(defaults)).arguments.any { it.startsWith("--keep") })
+    }
 }
