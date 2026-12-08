@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Service(Service.Level.PROJECT)
 class LlmContextService(private val project: Project, private val coroutineScope: CoroutineScope) {
     private val notifier = CfcNotifier(project, project.service<UserPrompts>())
-    private val resolver = ContextRequestResolver(project, capabilities = { CfcService.getInstance().client.capabilities() })
+    private val resolver = ContextRequestResolver(project, cfc = { CfcService.getInstance().client.version() })
     private val progress = BackgroundProgress(project)
     private val running = AtomicBoolean()
 
@@ -166,6 +166,7 @@ class LlmContextService(private val project: Project, private val coroutineScope
                     RequestResolution.NothingSelected -> null.also { notifier.nothingSelected() }
                     is RequestResolution.SeveralRoots -> null.also { notifier.severalRoots(resolution.roots) }
                     RequestResolution.ChangesUnsupported -> null.also { notifier.changesUnsupported() }
+                    is RequestResolution.CannotKeepToProject -> null.also { notifier.untrustedUnsupported(resolution.version) }
                 }
             }
         } catch (e: NothingToEmbedException) {

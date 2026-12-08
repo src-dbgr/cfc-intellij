@@ -55,16 +55,18 @@ changed, `cfc` starts `git`, which runs the clean and process filters the reposi
 does. So the actions are disabled in a project you have not trusted (the IDE's safe mode), and
 say why. No other action of the plugin starts git.
 
-**In a project you have not trusted, the other actions still work, and they read what the
-project names.** Copy, Save, Preview and Count Tokens start nothing but `cfc`, so they are there
-in safe mode as well. But `cfc` reads a symbolic link to a file wherever it leads: a link in the
-project that points to a file of yours outside of it (`notes.txt -> ~/.ssh/config`) is embedded
-like any other file, and the document then holds that file. A `cfc` that can be told to keep to
-its project (it says so: `keep_to_project`) is told so for every run in a project that is not
-trusted: such a link is then reported as skipped ("link out of the project") and not read, and
-the ignore files of the repository apply as ever. That takes `cfc` 0.9.0 or newer. With an
-older `cfc` of your own the links are read as in a trusted project: look at the list of files
-(Preview) before you paste a document of a project you do not trust.
+**In a project you have not trusted, the other actions still work, and they read nothing
+outside of the project.** Copy, Save, Preview and Count Tokens start nothing but `cfc`, so they
+are there in safe mode as well. Left to itself, `cfc` reads a symbolic link to a file wherever it
+leads: a link in the project that points to a file of yours outside of it
+(`notes.txt -> ~/.ssh/config`) would be embedded like any other file, and the document would
+hold that file. So every run in a project that is not trusted is told to keep to its project
+(`--keep-to-project`): such a link is reported as skipped ("link out of the project") and not
+read, and the ignore files of the repository apply as ever. That takes `cfc` 0.9.0 or newer; the
+bundled `cfc` is new enough. **An older `cfc` of your own is not run in a project that is not
+trusted**: it cannot keep to the project. Copy, Save, Preview and Count Tokens then do nothing
+and say so, with the version in use and the version it takes. Clear the path to `cfc` in the
+settings to use the bundled one, or trust the project.
 
 Names of files, and whatever else comes from a repository or from `cfc`, are shown as text
 everywhere: never as HTML, and with characters that do not show (a line end, a change of the
@@ -289,7 +291,8 @@ used to its abilities, and an older one through fallbacks. Two abilities matter 
 plugin requires: `directories_in_files` (selected folders are handed to `cfc` as they are, in one
 run) and `tree_selection` (a selection gets its own tree). Two have no fallback, as the plugin
 does not do the work of `cfc`: without `changed` the actions on the changed files say that they
-need a newer `cfc`, and without `token_budget` no budget is applied. The tests run against either kind:
+need a newer `cfc`, and without `token_budget` no budget is applied. And without `keep_to_project`
+a `cfc` is not run in a project that is not trusted (above). The tests run against either kind:
 `CFC_TEST_BINARY` set to a `cfc` built from its repository runs the branches the bundled one
 does not reach.
 
