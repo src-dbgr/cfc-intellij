@@ -8,12 +8,17 @@ import com.intellij.notification.Notifications
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -615,9 +620,10 @@ class LlmContextServiceTest : IdeTestCase() {
     private val nothing get() = ContextSpec(ContextSource.Selection(emptyList()), CfcFilters())
 
     /**
-     * The decision itself, where it is made and without a process: so on every system, also where
-     * no script can stand in for a cfc. (What becomes of the request, the tests of the generator
-     * and of the arguments say, which run everywhere as well.)
+     * The decision itself, where it is made: the resolver is told what the cfc says of itself, and
+     * no script has to stand in for one, so this runs on Windows as well. (The tests of this class
+     * need the cfc under test to be there all the same: `setUp` asks for it. What becomes of the
+     * request, the tests of the generator and of the arguments say, which run everywhere too.)
      */
     fun `test a request keeps to its project if the project is not trusted and the cfc can be told so, and in no other case`() {
         fun keeps(can: Boolean): Boolean {
@@ -639,7 +645,12 @@ class LlmContextServiceTest : IdeTestCase() {
         assertTrue("not trusted, with a cfc that can", keeps(can = true))
     }
 
-    /** Without a process as well: there is no request that could be run, whatever was asked for. */
+    /**
+     * There is no request that could be run, whatever was asked for; told to the resolver like
+     * the test above. The changed files are asked for here as well: `LlmContextService` refuses
+     * them in such a project before it resolves anything (git is not run there), so no user sees
+     * this answer for them, but the resolver is to give no request there whoever asks it.
+     */
     fun `test in a project that is not trusted a cfc that cannot keep to its project is given no request, whatever is asked for`() {
         val resolver = ContextRequestResolver(project, cfc = { cfc(can = false, version = "0.8.0") })
         val asked = listOf(
@@ -658,7 +669,7 @@ class LlmContextServiceTest : IdeTestCase() {
         asked.forEach { assertEquals(RequestResolution.CannotKeepToProject("0.8.0"), await { resolver.resolve(it) }) }
     }
 
-    /** The one text, and what it offers. Without a process: the notifier is told what the resolver answers. */
+    /** The one text, and what it offers: the notifier is told what the resolver answers. */
     fun `test a run that was refused for a cfc that cannot keep to the project says which cfc, what it takes, and what to do`() {
         val asked = mutableListOf<String>()
         var canTrust = true
@@ -683,6 +694,7 @@ class LlmContextServiceTest : IdeTestCase() {
             }
         }
         assertEquals(listOf("settings", "trust"), asked)
+        assertTrue("the notification stays after its action", notification.isExpired)
         // The version the message asks for is the one the ability came with: said in one place.
         assertEquals("0.9.0", CfcCapabilities.KEEP_TO_PROJECT_VERSION)
         // A version is as long as a program makes it: it is shortened like a name.
@@ -696,6 +708,20 @@ class LlmContextServiceTest : IdeTestCase() {
         assertEquals(listOf("Configure…"), notifications.single().actions.map { it.templateText })
     }
 
+    /** Runs [test] with [stand] in the place of the action of the IDE that asks for the trust. */
+    private fun withTrustAction(stand: AnAction, test: () -> Unit) {
+        val actions = ActionManager.getInstance()
+        val original = checkNotNull(actions.getAction(IdeUserPrompts.TRUST_ACTION))
+        actions.replaceAction(IdeUserPrompts.TRUST_ACTION, stand)
+        try {
+            test()
+        } finally {
+            actions.replaceAction(IdeUserPrompts.TRUST_ACTION, original)
+        }
+    }
+
+    private fun manageTrust() = await { withContext(Dispatchers.EDT) { project.getService(UserPrompts::class.java).manageTrust() } }
+
     fun `test the IDE under test has the action that asks for the trust, and it is there for a project that is not trusted only`() {
         val prompts = project.getService(UserPrompts::class.java)
         val action = checkNotNull(ActionManager.getInstance().getAction(IdeUserPrompts.TRUST_ACTION))
@@ -707,6 +733,47 @@ class LlmContextServiceTest : IdeTestCase() {
         assertFalse("trusted: there is nothing to ask", offered())
         untrusted()
         assertTrue(offered())
+    }
+
+    fun `test asking for the trust runs the action of the IDE for this project, whatever has the focus`() {
+        val updatedFor = CopyOnWriteArrayList<Project?>()
+        val performedFor = CopyOnWriteArrayList<Project?>()
+        val stand = object : AnAction() {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { updatedFor += e.project }
+            override fun actionPerformed(e: AnActionEvent) { performedFor += e.getData(CommonDataKeys.PROJECT) }
+        }
+
+        withTrustAction(stand) { manageTrust() }
+
+        assertEquals(listOf(project), performedFor.toList())
+        assertTrue(updatedFor.toString(), updatedFor.isNotEmpty() && updatedFor.all { it === project })
+    }
+
+    fun `test asking for the trust has the IDE ask, and the project is trusted if the user says so`() {
+        untrusted()
+        val questions = CopyOnWriteArrayList<String>()
+        TestDialogManager.setTestDialog(TestDialog { question -> Messages.YES.also { questions += question } }, testRootDisposable)
+
+        manageTrust()
+
+        assertEquals(questions.toString(), 1, questions.size)
+        assertTrue(TrustedProjects.isProjectTrusted(project))
+    }
+
+    fun `test an action of the IDE that is not there for the project is not run, and nothing fails`() {
+        val performed = CopyOnWriteArrayList<Unit>()
+        val stand = object : AnAction() {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = false }
+            override fun actionPerformed(e: AnActionEvent) { performed += Unit }
+        }
+        untrusted()
+
+        withTrustAction(stand) { manageTrust() }
+
+        assertTrue(performed.isEmpty())
+        assertFalse(TrustedProjects.isProjectTrusted(project))
     }
 
     fun `test in a trusted project no run is told to keep to it`() {

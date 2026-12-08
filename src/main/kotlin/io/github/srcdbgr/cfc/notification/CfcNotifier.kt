@@ -153,9 +153,11 @@ class CfcNotifier(private val project: Project, private val prompts: UserPrompts
             CfcCapabilities.KEEP_TO_PROJECT_VERSION,
         )
         val notification = create(CfcBundle.message("notification.untrusted.unsupported.title"), text, NotificationType.WARNING)
-        notification.addAction(settingsAction())
+        // Either action is the answer to the notification, which then goes: what it says is no longer so once
+        // the path was cleared or the project is trusted.
+        notification.addAction(NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.settings")) { prompts.openSettings() })
         if (prompts.canManageTrust()) {
-            notification.addAction(NotificationAction.createSimple(CfcBundle.message("notification.action.trust")) { prompts.manageTrust() })
+            notification.addAction(NotificationAction.createSimpleExpiring(CfcBundle.message("notification.action.trust")) { prompts.manageTrust() })
         }
         notification.notify(project)
     }

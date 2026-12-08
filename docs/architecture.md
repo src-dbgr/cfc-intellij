@@ -217,8 +217,11 @@ where the `cfc` in use has them, and say so where it has not.
   path brings the bundled `cfc` back, and "Trust Project…" (`UserPrompts.manageTrust`). That one
   runs the action of the platform that asks for the trust, by its id (`ShowTrustProjectDialog`):
   the dialog behind it (`TrustedProjectsDialog`) is internal API in recent IDEs, and the plugin
-  neither asks the question in words of its own nor trusts a project itself. In an IDE without
-  that action the notification offers the settings only. Nothing is planned, copied or written.
+  neither asks the question in words of its own nor trusts a project itself. The action is told
+  the project by a component that names it and nothing else, not by whatever window has the
+  focus, which may belong to another project; if the action is not there for the project all the
+  same, that is logged. Either action expires the notification. In an IDE without that action
+  the notification offers the settings only. Nothing is planned, copied or written.
 - **Reading a repository that may have been prepared.** `BaseBranch` reads regular files only and
   follows no link to one (a ref that is a FIFO would block for ever), reads a bounded part of
   each (the first line within 4 KiB; `packed-refs` up to 32 MiB), suggests a name only if
