@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/src-dbgr/cfc-intellij/security/advisories/new
+    about: Please report a vulnerability privately, not in a public issue.
+  - name: A problem of cfc itself
+    url: https://github.com/src-dbgr/context-file-concat/issues
+    about: Which files are taken, how they are decoded and what a document looks like is decided by cfc, at a shell as in the IDE.
