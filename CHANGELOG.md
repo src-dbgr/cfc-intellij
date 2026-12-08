@@ -6,6 +6,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 ### Security
 
 - The name of a file is shown as text in the tool window. A name that begins with `<html>` was
@@ -75,6 +77,7 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 - Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
   against the checksums of its release.
 
-[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/src-dbgr/cfc-intellij/compare/59f20436cef1a6012011d2b13194a4ac2da8a0d4...v0.2.0
 [0.1.0]: https://github.com/src-dbgr/cfc-intellij/commits/59f20436cef1a6012011d2b13194a4ac2da8a0d4
