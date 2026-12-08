@@ -3,6 +3,7 @@ package io.github.srcdbgr.cfc.services
 import com.intellij.platform.util.progress.SequentialProgressReporter
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.ProgressEvent
+import io.github.srcdbgr.cfc.presentation.Presentation
 
 /**
  * Shows the progress events of cfc in the progress indicator of a background task: the scan, and
@@ -23,7 +24,7 @@ internal class ProgressDisplay(private val reporter: SequentialProgressReporter)
                 val reached = if (event.total > 0) (event.index.toLong() * STEPS / event.total).toInt().coerceIn(0, STEPS) else 0
                 if (reached > shown) {
                     shown = reached
-                    reporter.nextStep(reached, CfcBundle.message("progress.file", event.index, event.total, event.displayPath))
+                    reporter.nextStep(reached, CfcBundle.message("progress.file", event.index, event.total, Presentation.visible(event.displayPath)))
                 }
             }
             ProgressEvent.Cancelling, is ProgressEvent.Warning, is ProgressEvent.Failed -> Unit // the task says so itself; the rest is in the result

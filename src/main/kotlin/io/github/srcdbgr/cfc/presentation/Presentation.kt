@@ -2,6 +2,7 @@ package io.github.srcdbgr.cfc.presentation
 
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.util.text.StringUtil
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.BinaryProblem
 import io.github.srcdbgr.cfc.client.model.CfcBinaryException
@@ -17,6 +18,7 @@ import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
 import io.github.srcdbgr.cfc.client.model.WarningKind
+import io.github.srcdbgr.cfc.context.ForeignText
 import io.github.srcdbgr.cfc.context.TokenText
 import org.jetbrains.annotations.Nls
 import java.io.File
@@ -74,7 +76,7 @@ object Presentation {
         )
         SkipReason.UNREADABLE -> Words(
             CfcBundle.message("skip.short.unreadable"),
-            skipped.message?.let { CfcBundle.message("skip.unreadable.message", it) } ?: CfcBundle.message("skip.unreadable"),
+            skipped.message?.let { CfcBundle.message("skip.unreadable.message", visible(it)) } ?: CfcBundle.message("skip.unreadable"),
         )
         SkipReason.DIRECTORY -> Words(CfcBundle.message("skip.short.directory"), CfcBundle.message("skip.directory"))
         SkipReason.LINK_OUT_OF_PROJECT -> Words(CfcBundle.message("skip.short.link.out.of.project"), CfcBundle.message("skip.link.out.of.project"))
@@ -83,7 +85,7 @@ object Presentation {
         SkipReason.IGNORED -> Words(CfcBundle.message("skip.short.ignored"), CfcBundle.message("skip.ignored"))
         SkipReason.OVER_BUDGET -> Words(CfcBundle.message("skip.short.over.budget"), CfcBundle.message("skip.over.budget"))
         SkipReason.DELETED -> Words(CfcBundle.message("skip.short.deleted"), CfcBundle.message("skip.deleted"))
-        SkipReason.OTHER -> Words(skipped.wireReason, skipped.wireReason)
+        SkipReason.OTHER -> visible(skipped.wireReason).let { Words(it, it) }
     }
 
     /** Whether a file is in the document, and if not, why: the one table for the status of a file. */
@@ -120,11 +122,81 @@ object Presentation {
      * `~`, on Windows as it is (there `~` is no way to write a path, and the IDE does not use it).
      */
     @NlsSafe
-    fun path(path: String): String = FileUtil.getLocationRelativeToUserHome(path)
+    fun path(path: String): String = visible(FileUtil.getLocationRelativeToUserHome(path))
+
+    /*
+     * Text that somebody else wrote: the name of a file, of a folder or of a branch, what cfc or a program
+     * that was taken for it said. Whoever made the repository chose it, and it is shown to a person who
+     * is to believe what they read. So every such text passes through [visible] on its way out of this
+     * object, and through [html] or [tooltip] where it goes to a place that reads HTML.
+     */
+
+    /**
+     * A text of somebody else's with every character in view: what does not show, or would make
+     * the text show as another one ([ForeignText.isUnseen]: a line end, a turn of the writing
+     * direction, a character of no width, a tag character), and half of a character of two places,
+     * is written as its escape (`\n`, `\u202E`, `\u{E0041}`). A joiner stays where it joins: between
+     * two characters that show ([ForeignText.isJoiner]). A backslash that is there already stays
+     * one (paths have them), so the result says what the text holds, not how to type it.
+     *
+     * The text is read character by character, not place by place: a character beyond U+FFFF is
+     * two places of a `String`, and is judged as the one character it is.
+     */
+    @NlsSafe
+    fun visible(text: String): String {
+        val characters = text.codePoints().toArray()
+        if (characters.indices.none { hidden(characters, it) }) return text
+        return buildString(text.length + 16) {
+            characters.forEachIndexed { index, character ->
+                when {
+                    !hidden(characters, index) -> appendCodePoint(character)
+                    character == '\n'.code -> append("\\n")
+                    character == '\r'.code -> append("\\r")
+                    character == '\t'.code -> append("\\t")
+                    Character.isBmpCodePoint(character) -> append("\\u").append("%04X".format(character))
+                    else -> append("\\u{").append("%X".format(character)).append('}')
+                }
+            }
+        }
+    }
+
+    /** Whether the character at [index] is one that is written as its escape. (Half a pair comes as a character of its own.) */
+    private fun hidden(characters: IntArray, index: Int): Boolean {
+        val character = characters[index]
+        return when {
+            isHalf(character) -> true
+            ForeignText.isJoiner(character) -> !(shows(characters.getOrNull(index - 1)) && shows(characters.getOrNull(index + 1)))
+            else -> ForeignText.isUnseen(character)
+        }
+    }
+
+    private fun isHalf(character: Int): Boolean = character in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code
+
+    /** Whether there is a character, and one that a joiner can join: it shows, and is no blank. */
+    private fun shows(character: Int?): Boolean =
+        character != null && !isHalf(character) && !ForeignText.isUnseen(character) && !Character.isWhitespace(character) && !Character.isSpaceChar(character)
+
+    /**
+     * A text as a part of the name of a file that is suggested: [visible], and without what
+     * separates the names of a path, so that it names a file and no place.
+     */
+    @NlsSafe
+    fun inFileName(text: String): String = visible(text).replace('/', '_').replace('\\', '_')
+
+    /** A text for a place that reads HTML (a notification): [visible], and nothing of it is markup. */
+    @NlsSafe
+    fun html(text: String): String = StringUtil.escapeXmlEntities(visible(text))
+
+    /**
+     * A text as a tooltip. The IDE reads a tooltip as HTML, whatever it begins with: so it is said
+     * to be HTML, and the text in it is escaped ([html]).
+     */
+    @NlsSafe
+    fun tooltip(text: String): String = "<html>${html(text)}</html>"
 
     /** The last name of a shown path, whichever separator it is written with. */
     @NlsSafe
-    fun fileName(shownPath: String): String = shownPath.substringAfterLast('/').substringAfterLast('\\')
+    fun fileName(shownPath: String): String = visible(shownPath.substringAfterLast('/').substringAfterLast('\\'))
 
     /**
      * The path of a file from the root of its run, for showing: with the separators of the
@@ -132,15 +204,17 @@ object Presentation {
      * handing back to cfc, and looks foreign in a table on Windows.)
      */
     @NlsSafe
-    fun pathFromRoot(file: FileEntry): String = file.relativePath?.replace('/', File.separatorChar) ?: file.displayPath
+    fun pathFromRoot(file: FileEntry): String = visible(file.relativePath?.replace('/', File.separatorChar) ?: file.displayPath)
 
     /**
      * A name or a path for a place with little room: at most [maxLength] characters, the middle
      * left out where it is longer (`~/…/project/target`), so that where it begins and what it ends
-     * with can still be read.
+     * with can still be read. The text is made [visible] first (an escape is then cut like any
+     * other characters), and a character that takes two places (a surrogate pair) is never cut in two.
      */
     @NlsSafe
-    fun brief(text: String, maxLength: Int): String {
+    fun brief(foreign: String, maxLength: Int): String {
+        val text = visible(foreign)
         if (text.length <= maxLength) return text
         val separator = if ('/' in text || '\\' !in text) '/' else '\\'
         val names = text.split(separator)
@@ -155,7 +229,14 @@ object Presentation {
         // One long name (or a last name too long to keep whole): its beginning and its end.
         val last = names.last()
         val kept = maxLength - 1
-        return last.take(kept - kept / 2) + ELLIPSIS + last.takeLast(kept / 2)
+        return last.substring(0, boundary(last, kept - kept / 2, forwards = false)) + ELLIPSIS +
+            last.substring(boundary(last, last.length - kept / 2, forwards = true))
+    }
+
+    /** [index], or the next place beside it that does not lie between the two halves of a surrogate pair. */
+    private fun boundary(text: String, index: Int, forwards: Boolean): Int {
+        val inside = index in 1 until text.length && text[index - 1].isHighSurrogate() && text[index].isLowSurrogate()
+        return if (!inside) index else if (forwards) index + 1 else index - 1
     }
 
     private const val ELLIPSIS = "…"
@@ -175,9 +256,9 @@ object Presentation {
     /** A warning of a run, in a sentence. A kind without a text of its own is said as cfc said it. */
     @Nls
     fun warning(warning: CfcWarning): String = when (warning.kind) {
-        WarningKind.IGNORED_FROM_ABOVE -> warning.path?.let { CfcBundle.message("warning.ignored.from.above", path(it)) } ?: warning.message
-        WarningKind.OUTPUT_IN_PROJECT -> warning.path?.let { CfcBundle.message("warning.output.in.project", path(it)) } ?: warning.message
-        WarningKind.OTHER -> warning.message
+        WarningKind.IGNORED_FROM_ABOVE -> warning.path?.let { CfcBundle.message("warning.ignored.from.above", path(it)) } ?: visible(warning.message)
+        WarningKind.OUTPUT_IN_PROJECT -> warning.path?.let { CfcBundle.message("warning.output.in.project", path(it)) } ?: visible(warning.message)
+        WarningKind.OTHER -> visible(warning.message)
     }
 
     /** A short title for a failure. */
@@ -201,7 +282,9 @@ object Presentation {
 
     /** What went wrong, in a sentence or two. */
     @Nls
-    fun failureText(failure: CfcException): String = when (failure) {
+    fun failureText(failure: CfcException): String = visible(failureWords(failure))
+
+    private fun failureWords(failure: CfcException): String = when (failure) {
         is CfcBinaryException -> binaryProblem(failure.problem)
         is CfcFailedException -> when (failure.error.kind) {
             CfcErrorKind.OUTPUT_TOO_LARGE ->
@@ -223,7 +306,9 @@ object Presentation {
     }
 
     @Nls
-    fun binaryProblem(problem: BinaryProblem): String = when (problem) {
+    fun binaryProblem(problem: BinaryProblem): String = visible(binaryProblemWords(problem))
+
+    private fun binaryProblemWords(problem: BinaryProblem): String = when (problem) {
         is BinaryProblem.CustomNotFound -> CfcBundle.message("binary.custom.not.found", problem.path)
         is BinaryProblem.CustomNotExecutable -> CfcBundle.message("binary.custom.not.executable", problem.path)
         is BinaryProblem.UnsupportedPlatform -> CfcBundle.message("binary.unsupported.platform", problem.osName, problem.osArch)

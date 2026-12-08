@@ -26,6 +26,7 @@ import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.ui.formatComboBox
 import io.github.srcdbgr.cfc.ui.listField
+import io.github.srcdbgr.cfc.ui.plainText
 import io.github.srcdbgr.cfc.ui.sizeField
 import io.github.srcdbgr.cfc.ui.tokenField
 
@@ -48,7 +49,8 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
 
     override fun createPanel(): DialogPanel {
         lateinit var binaryField: TextFieldWithBrowseButton
-        val testResult = JBLabel()
+        // What it says may quote what the executable of the field wrote: text, never markup.
+        val testResult = JBLabel().plainText()
         // Whether the cfc in use keeps a budget of tokens. Until it has said so it is taken to: the bundled one does.
         val service = CfcService.getInstance()
         service.knownCapabilities()?.let(::show) ?: service.learnCapabilities { capabilities ->

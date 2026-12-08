@@ -6,6 +6,8 @@
 #                                                       after cfc 0.6.0, from a cfc that has them
 #   src/test/fixtures/capture.sh --changes path/to/cfc  only the fixtures of the changed files and of
 #                                                       the budget of tokens (cfc 0.8.0); needs git
+#   src/test/fixtures/capture.sh --keep path/to/cfc     only the fixtures of a run that keeps to its
+#                                                       project (cfc 0.9.0)
 #
 # The fixtures of the first form are those of cfc 0.6.0 and stay that: they are what the oldest cfc
 # the plugin works with writes. The second form adds what a later cfc writes on top (directories in
@@ -21,6 +23,8 @@ NEXT=false
 CHANGES=false
 if [ "${1:-}" = "--next" ]; then NEXT=true; shift; fi
 if [ "${1:-}" = "--changes" ]; then CHANGES=true; shift; fi
+KEEP=false
+if [ "${1:-}" = "--keep" ]; then KEEP=true; shift; fi
 CFC="${1:-cfc}"
 OUT="$(cd "$(dirname "$0")/../resources/fixtures" && pwd)"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -68,6 +72,19 @@ if $NEXT; then
   printf 'fn main() {}\n' > "$WORK/above/inner/src/main.rs"
   save next-plan-ignored-from-above.json 1 "$CFC" plan "$WORK/above/inner" --json
   save next-concat-ignored-from-above.json 1 "$CFC" concat "$WORK/above/inner" --json --no-tree "${T[@]}"
+  exit 0
+fi
+
+if $KEEP; then
+  "$CFC" version --json | grep -q '"keep_to_project"' || { echo "$CFC cannot be told to keep to its project" >&2; exit 1; }
+  save keep-version.json 1 "$CFC" version --json
+  # A link that leads out of the project, to a file beside it. Its target is written relative to the
+  # project: the size cfc reports of a link is the length of that text, which must not be the length
+  # of a temporary directory of this machine.
+  printf 'not of the project\n' > "$WORK/outside.txt"
+  ln -s ../outside.txt "$P/notes.txt"
+  save keep-plan.json 1 "$CFC" plan "$P" --json --keep-to-project
+  save keep-concat.json 1 "$CFC" concat "$P" --json --keep-to-project "${T[@]}"
   exit 0
 fi
 

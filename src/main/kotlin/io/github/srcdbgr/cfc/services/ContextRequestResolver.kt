@@ -79,6 +79,9 @@ class ContextRequestResolver(
                         changed = spec.changes,
                         // A cfc that keeps no budget is not asked to: the setting then waits for one that does.
                         tokenBudget = settings.tokenBudget.takeIf { capabilities.tokenBudget },
+                        // In a project that is not trusted no link is followed out of it, by a cfc that can be told so.
+                        // One that cannot reads such a link as ever: the README says so.
+                        keepToProject = capabilities.keepToProject && !ProjectTrust.isTrusted(project),
                     ),
                 )
             }

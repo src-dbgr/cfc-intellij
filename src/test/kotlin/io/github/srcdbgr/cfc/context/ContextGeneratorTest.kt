@@ -514,4 +514,27 @@ class ContextGeneratorTest {
         assertEquals(listOf("logo.png"), copied.files.map { it.relativePath })
         assertEquals("and how many it left out is known all the same", 2, copied.overBudgetCount)
     }
+    // --- a project that is not trusted: no link is followed out of it -----------------------------
+
+    @Test
+    fun `a request that keeps to its project keeps to it in every run, also in the plan that only resolves folders`() = runBlocking<Unit> {
+        val kept = selection(directories = listOf("src")).copy(keepToProject = true)
+
+        generator.preview(kept)
+        generator.measure(kept)
+        generator.render(kept, maxOutputBytes = null)
+        generator.save(kept, earlierFile())
+        generator.estimate(wholeRoot.copy(keepToProject = true))
+
+        assertEquals(9, invocations.size)
+        invocations.forEach { assertTrue(it.toString(), "--keep-to-project" in it.arguments) }
+    }
+
+    @Test
+    fun `no other request has a run keep to its project`() = runBlocking<Unit> {
+        generator.preview(selection(directories = listOf("src")))
+        generator.render(wholeRoot, maxOutputBytes = null)
+
+        assertFalse(invocations.any { "--keep-to-project" in it.arguments })
+    }
 }

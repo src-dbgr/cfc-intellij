@@ -1,5 +1,6 @@
 package io.github.srcdbgr.cfc.client.json
 
+import io.github.srcdbgr.cfc.client.model.CfcCapabilities
 import io.github.srcdbgr.cfc.client.model.CfcCommand
 import io.github.srcdbgr.cfc.client.model.CfcError
 import io.github.srcdbgr.cfc.client.model.CfcErrorKind
@@ -625,5 +626,28 @@ class CfcJsonTest {
         assertEquals(1, keepsNothing.deletedCount)
         assertEquals(0, keepsNothing.overBudgetCount)
         assertEquals(0, result(concat, "budget-concat.json").deletedCount)
+    }
+    @Test
+    fun `a cfc that can keep to its project says so in its features, and none before 0_9_0 does`() {
+        val capabilities = result(CfcCommand.Version, "keep-version.json").capabilities
+
+        assertTrue(capabilities.keepToProject)
+        assertTrue(CfcCapabilities.KEEP_TO_PROJECT in capabilities.features)
+        // And it still can do what the ones before it could.
+        assertTrue(capabilities.changed && capabilities.tokenBudget && capabilities.ignoreFilesAbove)
+        listOf("version.json", "next-version.json", "changes-version.json").forEach { assertFalse(it, result(CfcCommand.Version, it).capabilities.keepToProject) }
+    }
+
+    @Test
+    fun `a run that keeps to its project reports a link that leads out of it, and has no block for it`() {
+        listOf(result(plan, "keep-plan.json").files, result(concat, "keep-concat.json").files).forEach { files ->
+            val link = files.single { it.relativePath == "notes.txt" }
+
+            assertEquals(Skipped(SkipReason.LINK_OUT_OF_PROJECT, "link_out_of_project"), link.skipped)
+            assertFalse(link.inDocument)
+            // Every other file is as it is without the option: the binary one is left out as binary, the rest is embedded.
+            assertEquals(listOf(SkipReason.BINARY), (files - link).mapNotNull { it.skipped?.reason })
+        }
+        assertEquals("the link and the binary file", 2, result(plan, "keep-plan.json").leftOutCount)
     }
 }
