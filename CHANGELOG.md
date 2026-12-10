@@ -6,6 +6,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-10
+
 ### Security
 
 - What a `cfc` of your own says its version is, is written out like any other text that is not
@@ -107,7 +109,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 - Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
   against the checksums of its release.
 
-[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/src-dbgr/cfc-intellij/compare/59f20436cef1a6012011d2b13194a4ac2da8a0d4...v0.2.0
