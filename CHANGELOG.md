@@ -6,6 +6,13 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+### Security
+
+- What a `cfc` of your own says its version is, is written out like any other text that is not
+  the plugin's, where **Test** on the settings page shows it: a character that does not show, or
+  turns the direction of writing, reads as its escape (`\u202E`), and a long one is cut short.
+  It was shown as text and never as HTML before, but with such characters as they were.
+
 ## [0.2.2] - 2026-12-08
 
 ### Security

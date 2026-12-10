@@ -305,6 +305,22 @@ object Presentation {
         is CfcOutputLimitException -> CfcBundle.message("failure.output.limit", count(failure.limit))
     }
 
+    /**
+     * That a cfc was asked what it is and answered: the result of **Test** on the settings page.
+     * The version is what that program said of itself, so somebody else's text like any other:
+     * with every character in view, and no longer than a version is ([MAX_VERSION]).
+     *
+     * @param bundled whether it is the cfc the plugin brings, or one of the user's own
+     */
+    @Nls
+    fun binaryWorks(bundled: Boolean, version: String): String {
+        val key = if (bundled) "settings.binary.test.ok.bundled" else "settings.binary.test.ok.custom"
+        return CfcBundle.message(key, brief(version, MAX_VERSION))
+    }
+
+    /** As long as what a cfc says its version is gets where it is shown: a version is a few characters. */
+    private const val MAX_VERSION = 40
+
     @Nls
     fun binaryProblem(problem: BinaryProblem): String = visible(binaryProblemWords(problem))
 

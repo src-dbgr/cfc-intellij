@@ -26,7 +26,7 @@ import io.github.srcdbgr.cfc.services.CfcService
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.ui.formatComboBox
 import io.github.srcdbgr.cfc.ui.listField
-import io.github.srcdbgr.cfc.ui.plainText
+import io.github.srcdbgr.cfc.ui.plainLabel
 import io.github.srcdbgr.cfc.ui.sizeField
 import io.github.srcdbgr.cfc.ui.tokenField
 
@@ -50,7 +50,7 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
     override fun createPanel(): DialogPanel {
         lateinit var binaryField: TextFieldWithBrowseButton
         // What it says may quote what the executable of the field wrote: text, never markup.
-        val testResult = JBLabel().plainText()
+        val testResult = plainLabel()
         // Whether the cfc in use keeps a budget of tokens. Until it has said so it is taken to: the bundled one does.
         val service = CfcService.getInstance()
         service.knownCapabilities()?.let(::show) ?: service.learnCapabilities { capabilities ->
@@ -69,7 +69,7 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
                     )
                         .bindText(settings::customBinaryPath)
                         .align(AlignX.FILL)
-                        .comment(CfcBundle.message("settings.binary.comment", CfcService.getInstance().bundle.cfcVersion))
+                        .comment(CfcBundle.message("settings.binary.comment", Presentation.html(CfcService.getInstance().bundle.cfcVersion)))
                         .component
                 }
                 row {
@@ -128,8 +128,7 @@ class CfcConfigurable : BoundSearchableConfigurable(CfcBundle.message("settings.
             result.foreground = UIUtil.getErrorForeground()
             return null
         }
-        val key = if (binary.bundled) "settings.binary.test.ok.bundled" else "settings.binary.test.ok.custom"
-        result.text = CfcBundle.message(key, binary.version.version)
+        result.text = Presentation.binaryWorks(binary.bundled, binary.version.version)
         result.foreground = UIUtil.getLabelSuccessForeground()
         return binary.capabilities
     }
