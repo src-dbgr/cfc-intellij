@@ -285,11 +285,18 @@ where the `cfc` in use has them, and say so where it has not.
     suggest. Every function of `Presentation` that hands out such a text applies it, and `brief`
     applies it before it cuts (and cuts no surrogate pair in two).
   - *No component takes it for HTML.* Swing renders a text that begins with `<html>`, and loads
-    the pictures it names. The cells of the table, the summary, the source "handed over" and the
-    result of **Test** are told not to (`plainText()`, the one place that names the client
-    property).
+    the pictures it names. The plugin makes its labels and cell renderers in `ui/PlainText.kt`
+    only (`plainLabel()`, `PlainTableCellRenderer`), where they are told not to; a component the
+    UI DSL makes and that is given such a text (the source "handed over") is told by `plainText()`,
+    the one place that names the client property.
   - *Where a place is HTML, it is escaped.* A notification, and every tooltip (the IDE reads a
     tooltip as HTML whatever it begins with): `Presentation.html` and `Presentation.tooltip`.
+  - *The rules are kept by tests.* `ForeignTextRuleTest` reads the sources: a component that can
+    render HTML is made in `ui/PlainText.kt` only, HTML is written around a text and escaped in
+    `Presentation` only, a tooltip, a validation message and a text of the UI DSL is a text of
+    the bundle as it is or filled in by `Presentation`, and a text of the progress (which the IDE
+    shows in components of its own) begins with words of the plugin.
+    `ForeignTextInComponentsTest` shows hostile texts in every such component.
 - **One wording.** A status, a reason, a size and a path are worded in `Presentation`, in a long
   form and, where a list or a column needs it, a short one.
 - **Paths are shown as the platform writes them and compared as `cfc` names them.** `cfc` writes

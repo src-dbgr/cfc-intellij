@@ -6,11 +6,10 @@ import com.intellij.util.ui.ListTableModel
 import io.github.srcdbgr.cfc.CfcBundle
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.presentation.Presentation
-import io.github.srcdbgr.cfc.ui.plainText
+import io.github.srcdbgr.cfc.ui.PlainTableCellRenderer
 import java.awt.Component
 import javax.swing.JTable
 import javax.swing.SwingConstants
-import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.TableCellRenderer
 
 /**
@@ -37,14 +36,10 @@ class FileTable {
      *
      * What it shows is the name of a file, which whoever made the repository chose. A label takes a
      * text that begins with `<html>` for HTML (and would load the picture it names); this one is
-     * told not to. A tooltip is HTML for the IDE whatever it begins with, so its text is escaped.
+     * a [PlainTableCellRenderer], which does not. A tooltip is HTML for the IDE whatever it begins
+     * with, so its text is escaped.
      */
-    private class TooltipRenderer(private val tooltip: (FileEntry) -> String?, alignment: Int = SwingConstants.LEADING) : DefaultTableCellRenderer() {
-        init {
-            horizontalAlignment = alignment
-            plainText()
-        }
-
+    private class TooltipRenderer(private val tooltip: (FileEntry) -> String?, alignment: Int = SwingConstants.LEADING) : PlainTableCellRenderer(alignment) {
         override fun getTableCellRendererComponent(table: JTable, value: Any?, selected: Boolean, focused: Boolean, row: Int, column: Int): Component =
             super.getTableCellRendererComponent(table, value, selected, focused, row, column).also {
                 toolTipText = ((table as? TableView<*>)?.getRow(row) as? FileEntry)?.let(tooltip)?.let(Presentation::tooltip)

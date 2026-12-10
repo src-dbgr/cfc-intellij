@@ -15,7 +15,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.ScrollPaneFactory
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import io.github.srcdbgr.cfc.CfcBundle
@@ -33,7 +32,7 @@ import io.github.srcdbgr.cfc.settings.ScopeMode
 import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.ui.ProjectViewSelection
 import io.github.srcdbgr.cfc.ui.SaveTargetChooser
-import io.github.srcdbgr.cfc.ui.plainText
+import io.github.srcdbgr.cfc.ui.plainLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.Nls
@@ -59,10 +58,9 @@ import javax.swing.JPanel
 class LlmContextPanel(private val project: Project, parentDisposable: Disposable) {
     private val service = LlmContextService.getInstance(project)
     private val coroutineScope = ToolWindowScope.getInstance(project).forPanel(parentDisposable)
-    private val summary = JBLabel(CfcBundle.message("toolwindow.summary.none")).apply {
+    // It may end with what cfc warned of, in cfc's words: text, never markup.
+    private val summary = plainLabel(CfcBundle.message("toolwindow.summary.none")).apply {
         border = JBUI.Borders.empty(6, 8)
-        // It may end with what cfc warned of, in cfc's words: text, never markup.
-        plainText()
     }
     private val table = FileTable()
 

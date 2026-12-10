@@ -3,26 +3,22 @@ package io.github.srcdbgr.cfc.platform
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import io.github.srcdbgr.cfc.client.model.CfcFormat
-import io.github.srcdbgr.cfc.client.model.CfcWarning
 import io.github.srcdbgr.cfc.client.model.FileEntry
 import io.github.srcdbgr.cfc.client.model.TokenCount
 import io.github.srcdbgr.cfc.client.model.PlanResult
 import io.github.srcdbgr.cfc.client.model.ConcatResult
 import io.github.srcdbgr.cfc.client.model.SkipReason
 import io.github.srcdbgr.cfc.client.model.Skipped
-import io.github.srcdbgr.cfc.client.model.WarningKind
 import io.github.srcdbgr.cfc.presentation.Presentation
 import io.github.srcdbgr.cfc.services.ProjectDirectory
 import io.github.srcdbgr.cfc.client.model.CfcFilters
 import io.github.srcdbgr.cfc.settings.CfcProjectSettings
 import io.github.srcdbgr.cfc.settings.CfcSettings
 import io.github.srcdbgr.cfc.settings.ScopeMode
-import io.github.srcdbgr.cfc.settings.ToolWindowFilesListener
 import io.github.srcdbgr.cfc.settings.ToolWindowSettings
 import io.github.srcdbgr.cfc.settings.ui.CfcConfigurable
 import io.github.srcdbgr.cfc.testing.IdeTestCase
@@ -35,10 +31,8 @@ import io.github.srcdbgr.cfc.ui.RevisionValidator
 import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JCheckBox
-import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JTable
-import javax.swing.plaf.basic.BasicHTML
 
 /** The form of the tool window and the settings page are built, and what they show is what they hold. */
 class UserInterfaceTest : IdeTestCase() {
@@ -354,6 +348,7 @@ class UserInterfaceTest : IdeTestCase() {
         Disposer.dispose(disposable)
     }
     // --- text that somebody else wrote: the name of a file, what cfc said -------------------------
+    // How such a text is worded. That no component renders it as HTML is ForeignTextInComponentsTest.
 
     /** Names a repository may hold, made to be shown as something else than they are. */
     private val hostile = listOf(
@@ -362,82 +357,6 @@ class UserInterfaceTest : IdeTestCase() {
         "invoice\u202Efdp.exe",
         "first line\nsecond line",
     )
-
-    /** Whether a component renders its text as HTML: Swing then keeps a view of it in this property. */
-    private fun rendersHtml(component: JComponent): Boolean = component.getClientProperty(BasicHTML.propertyKey) != null
-
-    /** A tooltip is HTML for the IDE: what is inside of it has to be text. */
-    private fun assertEscaped(tooltip: String) {
-        assertTrue(tooltip, tooltip.startsWith("<html>") && tooltip.endsWith("</html>"))
-        val inside = tooltip.removePrefix("<html>").removeSuffix("</html>")
-        assertFalse(tooltip, '<' in inside || '>' in inside || '"' in inside)
-        assertFalse(tooltip, inside.any { it == '\n' || it == '\u202E' })
-    }
-
-    fun `test a cell shows the name of a file as text, whatever the name is, and its tooltip holds no markup`() {
-        val table = FileTable()
-        table.show(hostile.map { FileEntry("/p/$it", it, shown("p/$it"), 1, inDocument = false, Skipped(SkipReason.UNREADABLE, "unreadable", message = it)) })
-        val view = table.component
-        fun cell(row: Int, column: Int) = view.prepareRenderer(view.getCellRenderer(row, column), row, column) as JLabel
-        val rows = (0 until view.rowCount).associateBy { cell(it, 0).text }
-
-        assertEquals(setOf("<html><img src=x>", shown("a</b><a href=\"#x\">.md"), "invoice\\u202Efdp.exe", "first line\\nsecond line"), rows.keys)
-        rows.values.forEach { row ->
-            (0..2).forEach { column -> assertFalse("row $row, column $column", rendersHtml(cell(row, column))) }
-            assertEscaped(cell(row, 0).toolTipText)
-            // The status says in its tooltip what the system said of the file: also somebody else's text.
-            assertEscaped(cell(row, 1).toolTipText)
-        }
-        assertEquals("<html>/p/&lt;html&gt;&lt;img src=x&gt;</html>", cell(rows.getValue("<html><img src=x>"), 0).toolTipText)
-    }
-
-    fun `test a reason cfc gives in words of its own is shown as text`() {
-        val table = FileTable()
-        table.show(listOf(FileEntry("/p/a", "a", shown("p/a"), 1, inDocument = false, Skipped(SkipReason.OTHER, "<html><img src=x>"))))
-        val view = table.component
-        val status = view.prepareRenderer(view.getCellRenderer(0, 1), 0, 1) as JLabel
-
-        assertEquals("skipped: <html><img src=x>", status.text)
-        assertFalse(rendersHtml(status))
-        assertEscaped(status.toolTipText)
-    }
-
-    fun `test the summary shows what cfc warned of as text, and its tooltip holds no markup`() {
-        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
-        val window = LlmContextPanel(project, disposable)
-        fun summary() = UIUtil.findComponentsOfType(window.component, JLabel::class.java).single { it.toolTipText != null && it !is javax.swing.table.TableCellRenderer }
-
-        hostile.forEach { text ->
-            val warnings = listOf(
-                CfcWarning(WarningKind.OTHER, "something_new", message = text, path = null),
-                CfcWarning(WarningKind.OUTPUT_IN_PROJECT, "output_in_project", message = "as cfc said it", path = "/p/$text"),
-            )
-            window.show(PlanResult("/p", "plain", estimatedBytes = 1, totalBytes = 1, selectedCount = 1, leftOutCount = 0, files = emptyList(), warnings = warnings))
-
-            assertFalse(text, rendersHtml(summary()))
-            assertFalse(text, summary().text.any { it == '\n' || it == '\u202E' })
-            assertEscaped(summary().toolTipText)
-        }
-        // A summary that is nothing but somebody else's text from its first character on would be the one a label takes for HTML.
-        assertEquals(true, summary().getClientProperty("html.disable"))
-        Disposer.dispose(disposable)
-    }
-
-    fun `test the source of files that were handed over is named by a file, as text`() {
-        val disposable = Disposer.newDisposable(testRootDisposable, "tool window")
-        val window = LlmContextPanel(project, disposable)
-        fun source() = UIUtil.findComponentsOfType(window.component, JBRadioButton::class.java).single { it.text.contains("handed over") }
-
-        listOf("<html><img src=x>", "invoice\u202Efdp.exe", "<html>" + "x".repeat(200)).forEach { name ->
-            project.messageBus.syncPublisher(ToolWindowFilesListener.TOPIC).filesGiven(listOf(LightVirtualFile(name), LightVirtualFile("other.txt")))
-
-            assertTrue(name, source().text.startsWith("<html>") || source().text.startsWith("invoice\\u202Efdp.exe"))
-            assertFalse(name, rendersHtml(source()))
-            assertFalse(name, source().text.contains('\u202E'))
-            assertTrue("a long name is cut short", source().text.length < 100)
-        }
-        Disposer.dispose(disposable)
-    }
 
     fun `test a text of somebody else has every character in view`() {
         assertEquals("plain.txt", Presentation.visible("plain.txt"))
