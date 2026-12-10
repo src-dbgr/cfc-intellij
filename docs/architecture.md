@@ -207,7 +207,9 @@ where the `cfc` in use has them, and say so where it has not.
   (`CfcCapabilities.keepToProject`, `keep_to_project`): its name and that version are constants
   in `CfcCapabilities`, the name of the option is one in `CfcArguments`. The root of such a run
   is the one of every other run (the folder that was chosen): `cfc` applies the ignore files
-  above it all the same. A `cfc` without the ability (one of the user's own, from before 0.9.0)
+  above it all the same. (The global gitignore of the user and `.git/info/exclude` apply to such
+  a run from `cfc` 0.10.0 on; 0.9.0 reads neither there. That is `cfc`'s rule, and the plugin
+  does nothing for it but start `cfc` with the environment of the user.) A `cfc` without the ability (one of the user's own, from before 0.9.0)
   would read such a link and does not know the option, so, as the documentation of `cfc` asks of
   an editor integration, it is not run on such a project at all: the resolver answers
   `CannotKeepToProject` first, before it looks at the selection, and for every request alike.

@@ -6,12 +6,24 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-10
+
 ### Security
 
 - What a `cfc` of your own says its version is, is written out like any other text that is not
   the plugin's, where **Test** on the settings page shows it: a character that does not show, or
   turns the direction of writing, reads as its escape (`\u202E`), and a long one is cut short.
   It was shown as text and never as HTML before, but with such characters as they were.
+
+### Changed
+
+- Bundles `cfc` 0.10.0. In a project that is not trusted, a run now respects your global
+  gitignore and `.git/info/exclude`: until now it read neither there, so what you hide everywhere
+  (`.env`, the files of an editor) was listed and embedded in the document of exactly the
+  projects you trust least. Such a document can hold fewer files than before, never more. Where
+  the global gitignore is, is taken from your own configuration alone; the project has no say in
+  it. Trusted projects are not affected: they applied both all along. With a `cfc` of your own
+  this takes 0.10.0 or newer.
 
 ## [0.2.2] - 2026-12-08
 
@@ -97,7 +109,8 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
 - Bundles `cfc` 0.7.0 for macOS (arm64, x64), Windows (x64) and Linux (x64, static), verified
   against the checksums of its release.
 
-[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/src-dbgr/cfc-intellij/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/src-dbgr/cfc-intellij/compare/59f20436cef1a6012011d2b13194a4ac2da8a0d4...v0.2.0
