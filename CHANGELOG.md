@@ -13,6 +13,16 @@ All notable changes to the cfc plugin for JetBrains IDEs are documented here. Th
   turns the direction of writing, reads as its escape (`\u202E`), and a long one is cut short.
   It was shown as text and never as HTML before, but with such characters as they were.
 
+### Changed
+
+- Bundles `cfc` 0.10.0. In a project that is not trusted, a run now respects your global
+  gitignore and `.git/info/exclude`: until now it read neither there, so what you hide everywhere
+  (`.env`, the files of an editor) was listed and embedded in the document of exactly the
+  projects you trust least. Such a document can hold fewer files than before, never more. Where
+  the global gitignore is, is taken from your own configuration alone; the project has no say in
+  it. Trusted projects are not affected: they applied both all along. With a `cfc` of your own
+  this takes 0.10.0 or newer.
+
 ## [0.2.2] - 2026-12-08
 
 ### Security

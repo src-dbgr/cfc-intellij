@@ -67,7 +67,9 @@ leads: a link in the project that points to a file of yours outside of it
 hold that file. So every run in a project that is not trusted is told to keep to its project
 (`--keep-to-project`): such a link is reported as skipped ("link out of the project") and not
 read, and the ignore files of the repository apply as ever. That takes `cfc` 0.9.0 or newer; the
-bundled `cfc` is new enough. **An older `cfc` of your own is not run in a project that is not
+bundled `cfc` is new enough. From `cfc` 0.10.0 on (the bundled one as well) such a run also
+applies your global gitignore and `.git/info/exclude`, as a run in a trusted project does; with
+0.9.0 it reads neither, so what you hide everywhere (`.env`) is embedded there. **An older `cfc` of your own is not run in a project that is not
 trusted**: it cannot keep to the project. Copy, Save, Preview and Count Tokens then do nothing
 and say so, with the version in use and the version it takes. Clear the path to `cfc` in the
 settings to use the bundled one, or trust the project.
